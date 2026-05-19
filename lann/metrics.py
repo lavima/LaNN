@@ -160,6 +160,7 @@ class PrecisionRecallFMeasure(_SummedState):
         self.num_classes = num_classes
         self.average = average
         self.beta = beta
+
         super().__init__()
 
     def update(self, logits, y):

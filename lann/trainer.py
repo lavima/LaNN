@@ -5,32 +5,99 @@ import jax.random as jr
 import jax.numpy as jnp
 import gymnasium as gym
 
-from copy import deepcopy
+from typing import Union
 from random import random, sample
 from collections import deque
 from itertools import count
 from jax import jit, value_and_grad
 from jax.lax import scan
 from jax.tree_util import tree_map
-from optax import apply_updates
+from optax import GradientTransformation, apply_updates
 
-from lann.reinforcement_learning import Transition
+from .pytree import Pytree
+from .modules import Module
+from .metrics import Metric
+from .reinforcement_learning import Transition
 
 logger = logging.getLogger(__name__)
 
+@dataclass
+class CallbackState:
+    epoch : int = 0
+    stop_training : bool = False
+    loss : float = 0.0
+    metric : dict[str, float] | None = None
+
+class TrainState(Pytree):
+    def __init__(self, step: jnp.int32, model: Module, optimizer_state: Any):
+        self.step = step
+        self.model = model
+        self.optimizer_state = optimizer_state
+
+class Callback:
+    def on_train_begin(self, callback_state, train_state): pass
+    def on_train_end(self, callback_state, train_state): pass
+    def on_epoch_begin(self, callback_state, train_state): pass
+    def on_epoch_end(self, callback_state, train_state): pass
+    def on_step_begin(self, callback_state, train_state): pass
+    def on_step_end(self, callback_state, train_state): pass
+
 class _TrainerBase:
 
-    def __init__(self, callbacks=None):
-        self._callbacks = callbacks
+    def __init__(self, callbacks: list[Callback] | None = None):
+        self._callbacks = callbacks or []
+        self._callback_state = CallbackState()
+
+    @staticmethod
+    def _metric_to_python(metric:Metric | None) -> dict[str, float] | None:
+        if metric is None:
+            return None
+        metric_values = metric.compute()
+        return {k: float(v) for k, v in metric_values.items()}
+
+    def _on_train_begin(self, train_state: TrainState) -> None:
+        self._callback_state = CallbackState()
+        for callback in self._callbacks:
+            callback.on_train_begin(self._callback_state, train_state)
+
+    def _on_train_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> None:
+        self._callback_state.loss = float(loss)
+        self._callback_state.metric = self._metric_to_python(metrics)
+        for callback in self._callbacks:
+            callback.on_train_begin(self._callback_state, train_state)
+
+    def _on_epoch_begin(self, epoch: int, train_state: TrainState) -> None:
+        self._callback_state.epoch = epoch 
+        for callback in self._callbacks:
+            callback.on_train_begin(self._callback_state, train_state)
+
+    def _on_epoch_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> bool:
+        self._callback_state.loss = float(loss)
+        self._callback_state.metric = self._metric_to_python(metrics)
+        for callback in self._callbacks:
+            callback.on_train_begin(self._callback_state, train_state)
+        return self._callback_state.stop_training
+
+    def _on_step_begin(self, train_state: TrainState) -> None:
+        for callback in self._callbacks:
+            callback.on_train_begin(self._callback_state, train_state)
+
+    def _on_step_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> bool:
+        self._callback_state.loss = float(loss)
+        self._callback_state.metric = self._metric_to_python(metrics)
+        for callback in self._callbacks:
+            callback.on_train_begin(self._callback_state, train_state)
+        return self._callback_state.stop_training
+
 
 class Trainer(_TrainerBase):
 
-    def __init__(self, model, loss, metric, optimizer, callbacks=None):
+    def __init__(self, model: Module, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[Callbacks] = None):
         super().__init__(callbacks)
         self.model = model
+        self.optimizer = optimizer
         self.loss = loss
         self.metric = metric
-        self.optimizer = optimizer
 
 
     def train(self, x, y, num_epochs=10, batch_size=10, random_key=jr.key(0)):
@@ -42,7 +109,8 @@ class Trainer(_TrainerBase):
             metric = metric.update(logits, y)
             return jnp.mean(loss_values), metric
 
-        def _train_step(model, loss, metric, optimizer_state, x, y):
+        def _train_step(train_state, loss, metric, x, y):
+            step, model, optimizer_state = train_state
             (loss_value, metric), gradients = value_and_grad(_batch_loss_and_eval, has_aux=True)(model, loss, metric, x, y)
 
             updates, optimizer_state = self.optimizer.update(gradients, optimizer_state, model)
@@ -51,16 +119,16 @@ class Trainer(_TrainerBase):
             return model, optimizer_state, loss_value, metric
 
         def _train_step_wrapper(state, batch_indices):
-            model, metric, optimizer_state = state
-            model, optimizer_state, loss_value, metric = _train_step(model, self.loss, metric, optimizer_state, x[batch_indices], y[batch_indices])
+            train_state, metric = state
+            model, optimizer_state, loss_value, metric = _train_step(train_state, self.loss, metric, x[batch_indices], y[batch_indices])
             return (model, metric, optimizer_state), loss_value
 
         @jit
-        def _epoch(model, metric, optimizer_state, random_key):
+        def _epoch(train_state, metric, random_key):
             indices = jr.permutation(random_key, x_shape[0])
             batched_indices = indices.reshape(-1, batch_size)
 
-            (model, metric, optimizer_state), accumulated_loss = scan(_train_step_wrapper, (model, metric, optimizer_state), batched_indices)
+            (model, metric, optimizer_state), accumulated_loss = scan(_train_step_wrapper, (train_state, metric), batched_indices)
 
             return model, optimizer_state, jnp.mean(accumulated_loss), metric
 
@@ -70,12 +138,17 @@ class Trainer(_TrainerBase):
         x_shape = x.shape
 
         optimizer_state = self.optimizer.init(self.model)
+
+        train_state = TrainState(jnp.int32(0), self.model, optimizer_state)
+
         for epoch in range(num_epochs):
             random_key, random_epoch = jr.split(random_key, 2)
-            self.model, optimizer_state, average_loss, self.metric = _epoch(self.model, self.metric, optimizer_state, random_epoch)
+            train_state, average_loss, self.metric = _epoch(train_state, self.metric, random_epoch)
+            _, self.model, optimizer_state = train_state
             scores = self.metric.compute()
             jax.debug.callback(_log_epoch, epoch, average_loss, scores)
             self.metric = self.metric.reset()
+            train_state.step = jnp.int32(0) 
 
         return self.model
 
