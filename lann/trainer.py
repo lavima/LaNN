@@ -5,7 +5,8 @@ import jax.random as jr
 import jax.numpy as jnp
 import gymnasium as gym
 
-from typing import Union
+from dataclasses import dataclass
+from typing import Union, Any, Callable
 from random import random, sample
 from collections import deque
 from itertools import count
@@ -33,6 +34,12 @@ class TrainState(Pytree):
         self.step = step
         self.model = model
         self.optimizer_state = optimizer_state
+    def reset_step(self):
+        return TrainState(jnp.int32(0), self.model, self.optimizer_state)
+    def next_step(self):
+        return TrainState(self.step+1, self.model, self.optimizer_state)
+    def update(self, model: Module, optimizer_state: Any):
+        return TrainState(self.step, model, optimizer_state)
 
 class Callback:
     def on_train_begin(self, callback_state, train_state): pass
@@ -62,7 +69,7 @@ class _TrainerBase:
 
     def _on_train_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> None:
         self._callback_state.loss = float(loss)
-        self._callback_state.metric = self._metric_to_python(metrics)
+        self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
             callback.on_train_begin(self._callback_state, train_state)
 
@@ -73,7 +80,7 @@ class _TrainerBase:
 
     def _on_epoch_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> bool:
         self._callback_state.loss = float(loss)
-        self._callback_state.metric = self._metric_to_python(metrics)
+        self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
             callback.on_train_begin(self._callback_state, train_state)
         return self._callback_state.stop_training
@@ -84,7 +91,7 @@ class _TrainerBase:
 
     def _on_step_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> bool:
         self._callback_state.loss = float(loss)
-        self._callback_state.metric = self._metric_to_python(metrics)
+        self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
             callback.on_train_begin(self._callback_state, train_state)
         return self._callback_state.stop_training
@@ -92,7 +99,7 @@ class _TrainerBase:
 
 class Trainer(_TrainerBase):
 
-    def __init__(self, model: Module, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[Callbacks] = None):
+    def __init__(self, model: Module, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[Callback] = None):
         super().__init__(callbacks)
         self.model = model
         self.optimizer = optimizer
@@ -102,53 +109,64 @@ class Trainer(_TrainerBase):
 
     def train(self, x, y, num_epochs=10, batch_size=10, random_key=jr.key(0)):
 
-        def _batch_loss_and_eval(model, loss, metric, x, y):
+        def _batch_loss_and_eval(model, metric, x, y):
             logits = model(x)
             jax.debug.callback(_log_batch_loss_and_eval, x, y, logits)
-            loss_values = loss(logits, y)
+            loss_values = self.loss(logits, y)
             metric = metric.update(logits, y)
             return jnp.mean(loss_values), metric
 
-        def _train_step(train_state, loss, metric, x, y):
-            step, model, optimizer_state = train_state
-            (loss_value, metric), gradients = value_and_grad(_batch_loss_and_eval, has_aux=True)(model, loss, metric, x, y)
-
-            updates, optimizer_state = self.optimizer.update(gradients, optimizer_state, model)
-            model = apply_updates(model, updates)
-
-            return model, optimizer_state, loss_value, metric
-
-        def _train_step_wrapper(state, batch_indices):
-            train_state, metric = state
-            model, optimizer_state, loss_value, metric = _train_step(train_state, self.loss, metric, x[batch_indices], y[batch_indices])
-            return (model, metric, optimizer_state), loss_value
-
         @jit
-        def _epoch(train_state, metric, random_key):
-            indices = jr.permutation(random_key, x_shape[0])
-            batched_indices = indices.reshape(-1, batch_size)
+        def _train_step(train_state, metric, x, y):
+            (loss_value, metric), gradients = value_and_grad(_batch_loss_and_eval, has_aux=True)(train_state.model, metric, x, y)
 
-            (model, metric, optimizer_state), accumulated_loss = scan(_train_step_wrapper, (train_state, metric), batched_indices)
+            updates, optimizer_state = self.optimizer.update(gradients, train_state.optimizer_state, train_state.model)
+            model = apply_updates(train_state.model, updates)
 
-            return model, optimizer_state, jnp.mean(accumulated_loss), metric
+            return train_state.update(model, optimizer_state), loss_value, metric
 
+        # This could probably be left to JAX
         x = jnp.array(x)
         y = jnp.array(y)
 
-        x_shape = x.shape
-
+        metric = self.metric
         optimizer_state = self.optimizer.init(self.model)
-
         train_state = TrainState(jnp.int32(0), self.model, optimizer_state)
 
+        self._on_train_begin(train_state)
+
+        stop_training = False
         for epoch in range(num_epochs):
+            self._on_epoch_begin(epoch, train_state)
             random_key, random_epoch = jr.split(random_key, 2)
-            train_state, average_loss, self.metric = _epoch(train_state, self.metric, random_epoch)
-            _, self.model, optimizer_state = train_state
-            scores = self.metric.compute()
+
+            indices = jr.permutation(random_key, x.shape[0])
+            batched_indices = indices.reshape(-1, batch_size)
+
+            accumulated_loss = jnp.float32(0.0)
+            for batch_indices in batched_indices:
+                train_state = train_state.next_step()
+                self._on_step_begin(train_state)
+                train_state, loss_value, metric = _train_step(train_state, metric, x[batch_indices], y[batch_indices])
+                accumulated_loss += loss_value
+                if self._on_step_end(train_state, loss_value, metric):
+                    stop_training = True
+                    break
+
+            average_loss = accumulated_loss / train_state.step
+            scores = metric.compute()
             jax.debug.callback(_log_epoch, epoch, average_loss, scores)
-            self.metric = self.metric.reset()
-            train_state.step = jnp.int32(0) 
+
+            stop_training = self._on_epoch_end(train_state, average_loss, metric)
+            if stop_training:
+                break
+            if epoch+1<num_epochs and not stop_training:
+                metric = metric.reset()
+                train_state = train_state.reset_step()
+
+        self._on_train_end(train_state, average_loss, metric)
+
+        self.model = train_state.model
 
         return self.model
 

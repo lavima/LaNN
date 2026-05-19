@@ -47,5 +47,5 @@ optimizer = adam(1e-3)
 
 metric = Metrics([Accuracy(), PrecisionRecallFMeasure(num_classes=10, average='macro')])
 
-trainer = Trainer(model, softmax_cross_entropy_with_integer_labels, metric, optimizer)
+trainer = Trainer(model, optimizer, softmax_cross_entropy_with_integer_labels, metric)
 trainer.train(train_images, train_labels, num_epochs=10, batch_size=100)

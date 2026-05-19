@@ -32,5 +32,5 @@ model = Sequence([
 
 optimizer = adam(1e-3)
 
-trainer = Trainer(model, sigmoid_binary_cross_entropy, Accuracy(), optimizer)
+trainer = Trainer(model, optimizer, sigmoid_binary_cross_entropy, Accuracy())
 trainer.train(x, y, num_epochs=200, batch_size=200)
