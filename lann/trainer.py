@@ -49,7 +49,11 @@ class Callback:
     def on_step_begin(self, callback_state, train_state): pass
     def on_step_end(self, callback_state, train_state): pass
 
-class _TrainerBase:
+class PrintCallback(Callback):
+    def on_train_begin(self, callback_state, train_state):
+        print('Starting training')
+
+class Trainer:
 
     def __init__(self, callbacks: list[Callback] | None = None):
         self._callbacks = callbacks or []
@@ -71,43 +75,42 @@ class _TrainerBase:
         self._callback_state.loss = float(loss)
         self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
-            callback.on_train_begin(self._callback_state, train_state)
+            callback.on_train_end(self._callback_state, train_state)
 
     def _on_epoch_begin(self, epoch: int, train_state: TrainState) -> None:
         self._callback_state.epoch = epoch 
         for callback in self._callbacks:
-            callback.on_train_begin(self._callback_state, train_state)
+            callback.on_epoch_begin(self._callback_state, train_state)
 
     def _on_epoch_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> bool:
         self._callback_state.loss = float(loss)
         self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
-            callback.on_train_begin(self._callback_state, train_state)
+            callback.on_epoch_begin(self._callback_state, train_state)
         return self._callback_state.stop_training
 
     def _on_step_begin(self, train_state: TrainState) -> None:
         for callback in self._callbacks:
-            callback.on_train_begin(self._callback_state, train_state)
+            callback.on_step_begin(self._callback_state, train_state)
 
     def _on_step_end(self, train_state: TrainState, loss: float | jnp.ndarray, metric=None) -> bool:
         self._callback_state.loss = float(loss)
         self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
-            callback.on_train_begin(self._callback_state, train_state)
+            callback.on_step_begin(self._callback_state, train_state)
         return self._callback_state.stop_training
 
 
-class Trainer(_TrainerBase):
+class SupervisedTrainer(Trainer):
 
-    def __init__(self, model: Module, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[Callback] = None):
+    def __init__(self, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[Callback] = None):
         super().__init__(callbacks)
-        self.model = model
         self.optimizer = optimizer
         self.loss = loss
         self.metric = metric
 
 
-    def train(self, x, y, num_epochs=10, batch_size=10, random_key=jr.key(0)):
+    def train(self, model: Module, x, y, num_epochs=10, batch_size=10, random_key=jr.key(0)):
 
         def _batch_loss_and_eval(model, metric, x, y):
             logits = model(x)
@@ -130,12 +133,14 @@ class Trainer(_TrainerBase):
         y = jnp.array(y)
 
         metric = self.metric
-        optimizer_state = self.optimizer.init(self.model)
-        train_state = TrainState(jnp.int32(0), self.model, optimizer_state)
+        optimizer_state = self.optimizer.init(model)
+        train_state = TrainState(jnp.int32(0), model, optimizer_state)
 
         self._on_train_begin(train_state)
 
         stop_training = False
+        average_loss = jnp.float32(0.0)
+
         for epoch in range(num_epochs):
             self._on_epoch_begin(epoch, train_state)
             random_key, random_epoch = jr.split(random_key, 2)
@@ -160,17 +165,16 @@ class Trainer(_TrainerBase):
             stop_training = self._on_epoch_end(train_state, average_loss, metric)
             if stop_training:
                 break
-            if epoch+1<num_epochs and not stop_training:
+            if epoch+1<num_epochs:
                 metric = metric.reset()
                 train_state = train_state.reset_step()
 
         self._on_train_end(train_state, average_loss, metric)
 
-        self.model = train_state.model
+        return train_state 
 
-        return self.model
 
-class RLTrainer(_TrainerBase):
+class RLTrainer(Trainer):
 
     def __init__(self, environment, model, loss, optimizer, replay_buffer_size=1000000, update='soft', update_rate=0.00005, reward_when_truncated=True, summary_writer=None, callbacks=None):
         super().__init__(callbacks)
@@ -287,4 +291,3 @@ def _log_epoch(epoch, loss, scores):
     score_strings = [f'{name}: {value:.4f}' for name, value in scores.items()]
     logger.info(f'epoch {epoch}: loss: {loss:.4f} '+', '.join(score_strings))
         
-
