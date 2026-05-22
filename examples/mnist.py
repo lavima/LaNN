@@ -11,12 +11,11 @@ from lann.datasets import load_mnist
 from lann.metrics import PrecisionRecallFMeasure, Accuracy, Metrics
 from lann.modules import Linear, LinearActivation, Conv, MaxPool, Flatten, Sequence
 from lann.activation import relu, sigmoid
-from lann.trainer import SupervisedTrainer
+from lann.trainer import SupervisedTrainer, PrintEpochCallback
 from lann.evaluator import SupervisedEvaluator
 from lann.validator import HoldoutValidator
 
-
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger(__name__)
 
 random_key = jr.key(13)
@@ -39,7 +38,7 @@ optimizer = adam(1e-3)
 
 metric = Metrics([Accuracy(), PrecisionRecallFMeasure(num_classes=10, average='micro')])
 
-trainer = SupervisedTrainer(optimizer, softmax_cross_entropy_with_integer_labels, metric)
+trainer = SupervisedTrainer(optimizer, softmax_cross_entropy_with_integer_labels, metric, callbacks=[PrintEpochCallback()])
 evaluator = SupervisedEvaluator(softmax_cross_entropy_with_integer_labels, metric)
 validator = HoldoutValidator(trainer, evaluator)
 

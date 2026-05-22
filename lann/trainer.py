@@ -49,9 +49,12 @@ class Callback:
     def on_step_begin(self, callback_state, train_state): pass
     def on_step_end(self, callback_state, train_state): pass
 
-class PrintCallback(Callback):
-    def on_train_begin(self, callback_state, train_state):
-        print('Starting training')
+class PrintEpochCallback(Callback):
+    def on_epoch_begin(self, callback_state, train_state): 
+        print(f'epoch {callback_state.epoch}:', flush=True, end='\r')
+    def on_epoch_end(self, callback_state, train_state): 
+        metric_strings = [f'{k}: {v}' for k, v in callback_state.metric.items()]
+        print(f'epoch {callback_state.epoch} step {train_state.step}: loss: {callback_state.loss} {' '.join(metric_strings)}', flush=True)
 
 class Trainer:
 
@@ -86,7 +89,7 @@ class Trainer:
         self._callback_state.loss = float(loss)
         self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
-            callback.on_epoch_begin(self._callback_state, train_state)
+            callback.on_epoch_end(self._callback_state, train_state)
         return self._callback_state.stop_training
 
     def _on_step_begin(self, train_state: TrainState) -> None:
@@ -97,7 +100,7 @@ class Trainer:
         self._callback_state.loss = float(loss)
         self._callback_state.metric = self._metric_to_python(metric)
         for callback in self._callbacks:
-            callback.on_step_begin(self._callback_state, train_state)
+            callback.on_step_end(self._callback_state, train_state)
         return self._callback_state.stop_training
 
 

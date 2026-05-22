@@ -9,9 +9,10 @@ from sklearn.datasets import make_classification
 
 from lann.metrics import Accuracy
 from lann.activation import linear, relu
-from lann.models import Sequence
-from lann.modules import LinearActivation
-from lann.trainer import Trainer
+from lann.modules import LinearActivation, Sequence
+from lann.trainer import SupervisedTrainer
+from lann.evaluator import SupervisedEvaluator
+from lann.validator import HoldoutValidator
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -32,5 +33,9 @@ model = Sequence([
 
 optimizer = adam(1e-3)
 
-trainer = Trainer(model, optimizer, sigmoid_binary_cross_entropy, Accuracy())
-trainer.train(x, y, num_epochs=200, batch_size=200)
+trainer = SupervisedTrainer(optimizer, sigmoid_binary_cross_entropy, metric=Accuracy())
+evaluator = SupervisedEvaluator(sigmoid_binary_cross_entropy, metric=Accuracy())
+validator = HoldoutValidator(trainer, evaluator)
+
+result = validator.validate(model, x, y, num_epochs=200, batch_size=200)
+print(result)
