@@ -42,5 +42,5 @@ trainer = SupervisedTrainer(optimizer, softmax_cross_entropy_with_integer_labels
 evaluator = SupervisedEvaluator(softmax_cross_entropy_with_integer_labels, metric)
 validator = HoldoutValidator(trainer, evaluator)
 
-results = validator.validate(model, train_images, train_labels, num_epochs=5, batch_size=100)
+results = validator.validate(model, train_images, train_labels, num_epochs=10, batch_size=100)
 print(results)

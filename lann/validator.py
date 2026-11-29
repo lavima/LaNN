@@ -43,7 +43,9 @@ class HoldoutValidator(Validator[HoldoutResult]):
             random_key: jax.Array=jr.key(0),
             **trainer_kwargs):
              
-        if val_fraction is not None and test_fraction is not None:
+        if test_indices is not None and val_indices is not None:
+            pass
+        elif val_fraction is not None and test_fraction is not None:
             if not (0.0 < val_fraction < 1.0):
                 raise ValueError('The val fraction must be in the range (0, 1)')
             if not (0.0 < test_fraction < 1.0):

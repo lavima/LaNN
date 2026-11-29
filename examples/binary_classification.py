@@ -9,7 +9,7 @@ from sklearn.datasets import make_classification
 
 from lann.metrics import Accuracy
 from lann.activation import linear, relu
-from lann.modules import LinearActivation, Sequence
+from lann.modules import Linear, LinearActivation, Sequence
 from lann.trainer import SupervisedTrainer
 from lann.evaluator import SupervisedEvaluator
 from lann.validator import HoldoutValidator
@@ -29,7 +29,7 @@ y = jnp.array(y).reshape(y.shape[0], 1)
 model = Sequence([
     LinearActivation(num_in=20, num_out=10, activation=relu, random_key=random_linear1),
     LinearActivation(num_in=10, num_out=5, activation=relu, random_key=random_linear2),
-    LinearActivation(num_in=5, num_out=1, activation=linear, random_key=random_linear3)])
+    Linear(num_in=5, num_out=1, random_key=random_linear3)])
 
 optimizer = adam(1e-3)
 

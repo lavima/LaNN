@@ -23,7 +23,7 @@ class Module(Pytree):
     where a module is a modular part of an architecture. All modules are Pytrees, so they
     can easily be used with JAX functions
     """
-    def describe():
+    def describe(self):
         print('test')
 
 def iter_modules(module:Module):
@@ -146,10 +146,9 @@ class Conv(Module):
             random_key:jax.Array=jr.key(0)):
         self.num_channels_in = num_channels_in
         self.num_channels_out = num_channels_out
-        self.window_size = window_size
-        self.strides = strides
-        self.padding = padding
-        self.init_kernel = init_kernel
+        self.window_size = tuple(window_size)
+        self.strides = tuple(strides)
+        self.padding = tuple(padding)
 
         self.kernel = init_kernel(random_key, tuple(window_size) + (num_channels_in, num_channels_out))
 
@@ -166,8 +165,8 @@ class LSTMCell(Module):
         self.num_features_in = num_features_in
         self.num_features_hidden = num_features_hidden
 
-        linear_ih = partial(Linear, num_in=num_features_hidden, num_out=num_features_in, use_bias=True)
-        linear_hh = partial(Linear, num_in=num_features_hidden, num_out=num_features_hidden)
+        linear_ih = partial(Linear, num_in=num_features_in, num_out=num_features_hidden)
+        linear_hh = partial(Linear, num_in=num_features_hidden, num_out=num_features_hidden, use_bias=False)
 
         random_wf, random_uf, random_key = jr.split(random_key, 3)
         random_wi, random_ui, random_key = jr.split(random_key, 3)
@@ -201,13 +200,15 @@ class RNN(Module):
         def time_step(carry, input):
             y, c = carry
             y, c = self.cell(input, c, y)
-            return y, c 
+            return (y, c), y 
 
-        carry = (jnp.zeros(self.cell.num_features_hidden, ), jnp.zeros(self.cell.num_features_hidden, ))
+        batch_size = inputs.shape[0]
 
-        outputs, c = jax.lax.scan(time_step, carry, inputs)
+        carry = (jnp.zeros((batch_size, self.cell.num_features_hidden), dtype=jnp.float32), jnp.zeros((batch_size, self.cell.num_features_hidden), dtype=jnp.float32))
 
-        return outputs
+        final_carry, outputs = jax.lax.scan(time_step, carry, jnp.swapaxes(inputs, 0, 1))
+
+        return jnp.swapaxes(outputs, 0, 1)[:,-1,:]
         
 
 class MaxPool(Module):
@@ -241,9 +242,13 @@ class Relu(Module):
     def __call__(self, inputs):
         return relu(inputs)
 
-class Sequence(Module):
+class Sequential(Module):
+    """Sequential represents a sequence of modules.
+    Attributes:
+        layers: a sequence of modules
+    """
 
-    def __init__(self, layers):
+    def __init__(self, layers=()):
         self.layers = layers
 
     def __call__(self, x):
@@ -252,7 +257,10 @@ class Sequence(Module):
         return x
         
     def add(self, layer):
-        self.layers.append(layer)
+        return Sequential(self.layers + (layer,))
+
+    def extend(self, layers):
+        return Sequential(self.layers + tuple(layers))
 
 
 # Pytree implementation inspired by equinox. I don't like the code generation. 

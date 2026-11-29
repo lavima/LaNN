@@ -8,7 +8,6 @@ import gymnasium as gym
 from dataclasses import dataclass
 from typing import Union, Any, Callable
 from random import random, sample
-from collections import deque
 from itertools import count
 from jax import jit, value_and_grad
 from jax.lax import scan
@@ -18,7 +17,7 @@ from optax import GradientTransformation, apply_updates
 from .pytree import Pytree
 from .modules import Module
 from .metrics import Metric
-from .reinforcement_learning import Transition
+from .reinforcement_learning import Transition, ReplayBuffer
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +118,8 @@ class SupervisedTrainer(Trainer):
             logits = model(x)
             jax.debug.callback(_log_batch_loss_and_eval, x, y, logits)
             loss_values = self.loss(logits, y)
-            metric = metric.update(logits, y)
+            if metric is not None:
+                metric = metric.update(logits, y)
             return jnp.mean(loss_values), metric
 
         @jit
@@ -148,28 +148,34 @@ class SupervisedTrainer(Trainer):
             self._on_epoch_begin(epoch, train_state)
             random_key, random_epoch = jr.split(random_key, 2)
 
-            indices = jr.permutation(random_key, x.shape[0])
-            batched_indices = indices.reshape(-1, batch_size)
+            n_batches = x.shape[0]//batch_size
+            indices = jr.permutation(random_epoch, x.shape[0])
+            batched_indices = indices[ : n_batches*batch_size].reshape(-1, batch_size)
 
             accumulated_loss = jnp.float32(0.0)
             for batch_indices in batched_indices:
                 train_state = train_state.next_step()
                 self._on_step_begin(train_state)
                 train_state, loss_value, metric = _train_step(train_state, metric, x[batch_indices], y[batch_indices])
+
                 accumulated_loss += loss_value
                 if self._on_step_end(train_state, loss_value, metric):
                     stop_training = True
                     break
 
             average_loss = accumulated_loss / train_state.step
-            scores = metric.compute()
+            if metric is not None:
+                scores = metric.compute()
+            else:
+                scores = None
             jax.debug.callback(_log_epoch, epoch, average_loss, scores)
 
             stop_training = self._on_epoch_end(train_state, average_loss, metric)
             if stop_training:
                 break
             if epoch+1<num_epochs:
-                metric = metric.reset()
+                if metric is not None:
+                    metric = metric.reset()
                 train_state = train_state.reset_step()
 
         self._on_train_end(train_state, average_loss, metric)
@@ -179,12 +185,13 @@ class SupervisedTrainer(Trainer):
 
 class RLTrainer(Trainer):
 
-    def __init__(self, environment, model, loss, optimizer, replay_buffer_size=1000000, update='soft', update_rate=0.00005, reward_when_truncated=True, summary_writer=None, callbacks=None):
+    def __init__(self, environment, model, loss, optimizer, frame_shape, replay_buffer_size=1000000, update='soft', update_rate=0.00005, reward_when_truncated=True, summary_writer=None, callbacks=None):
         super().__init__(callbacks)
         self.environment = environment
         self.model = model
         self.loss = loss
         self.optimizer = optimizer
+        self.frame_shape = frame_shape
         self.replay_buffer_size = replay_buffer_size
 
         if update == 'soft' and type(update_rate) is not float:
@@ -214,7 +221,7 @@ class RLTrainer(Trainer):
             def _batch_loss(model, states, actions, targets):
                 all_quality_values = model(states)
                 quality_values = jnp.take_along_axis(all_quality_values, actions[:, None], axis=1).squeeze()
-                loss_values = self.loss(targets, quality_values)
+                loss_values = self.loss(quality_values, targets)
                 return jnp.mean(loss_values)
 
             next_quality_values = jnp.max(target_model(transition_batch.next_state), axis=1)
@@ -228,7 +235,7 @@ class RLTrainer(Trainer):
             return model, optimizer_state, loss_value
 
 
-        replay_buffer = deque([], self.replay_buffer_size)
+        replay_buffer = ReplayBuffer(self.replay_buffer_size, self.frame_shape)
         target_model = tree_map(jnp.array, self.model)
         
         optimizer_state = self.optimizer.init(self.model)
@@ -236,24 +243,23 @@ class RLTrainer(Trainer):
         total_step_counter = 0
         loss_value = 0.0
 
-
         for epoch in range(num_epochs):
-            state, _ = self.environment.reset()
+            frame, _ = self.environment.reset()
+            state = replay_buffer.start_episode(frame)
             num_lives = self.environment.unwrapped.ale.lives()
-            state = np.array(state, dtype=np.float32).transpose(1, 2, 0) / 255.0
 
             total_reward = 0
 
             for step_count in count():
 
                 action = _select_action(state) 
-                observation, reward, terminated, truncated, info = self.environment.step(action)
+                frame, reward, terminated, truncated, info = self.environment.step(action)
                 total_step_counter += 1
 
                 reward = np.clip(reward, -1.0, 1.0)
                 total_reward += reward
 
-                next_state = np.array(observation, dtype=np.float32).transpose(1, 2, 0) / 255.0
+                state = replay_buffer.add_step(action, reward, done, frame)
 
                 if info['lives'] < num_lives:
                     done = np.array(1.0, dtype=np.float32)
@@ -261,14 +267,10 @@ class RLTrainer(Trainer):
                 else:
                     done = np.array(terminated or truncated if self.reward_when_truncated else terminated, dtype=np.float32)
                 
-                replay_buffer.append(Transition(state, action, next_state, reward, done))
-
-                state = next_state
-
                 if len(replay_buffer) < batch_size:
                     continue
 
-                transitions = sample(replay_buffer, batch_size) 
+                transitions = replay_buffer.sample(batch_size) 
                 transition_batch = tree_map(lambda *xs: np.stack(xs), *transitions)
 
                 self.model, optimizer_state, loss_value = _train_step(self.model, target_model, optimizer_state, transition_batch)
@@ -291,6 +293,9 @@ def _log_batch_loss_and_eval(x, y, logits):
     logger.debug(f'x.shape: {x.shape} y.shape: {y.shape} logits.shape: {logits.shape}')
 
 def _log_epoch(epoch, loss, scores):
-    score_strings = [f'{name}: {value:.4f}' for name, value in scores.items()]
-    logger.info(f'epoch {epoch}: loss: {loss:.4f} '+', '.join(score_strings))
+    if scores is not None:
+        score_strings = [f'{name}: {value:.4f}' for name, value in scores.items()]
+        logger.info(f'epoch {epoch}: loss: {loss:.4f} '+', '.join(score_strings))
+    else:
+        logger.info(f'epoch {epoch}: loss: {loss:.4f}')
         
