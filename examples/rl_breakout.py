@@ -26,12 +26,14 @@ random_key = jr.key(13)
 
 random_key, random_linear1, random_linear2, random_linear3, random_conv1, random_conv2, random_conv3= jr.split(random_key, 7)
 
-environment = make_env('ALE/Breakout-v5', resolution=(84, 84))
+environment = make_env('ALE/Breakout-v5', resolution=(84, 84), stack_size=0)
 
 class Process(Module):
-    def __call_(self, x):
+    def __call__(self, x):
+        return jnp.moveaxis(x, 1, -1) / 255.0
 
 model = Sequential([
+    Process(),
     Conv(num_channels_in=4, num_channels_out=32, window_size=(8, 8), strides=(4, 4), padding='VALID', random_key=random_conv1),
     Relu(),
     Conv(num_channels_in=32, num_channels_out=64, window_size=(4, 4), strides=(2, 2), padding='VALID', random_key=random_conv2),
@@ -49,7 +51,7 @@ def epoch_callback(model, epoch, loss, reward, steps):
 
 learning_rate = 2e-4
 optimizer = adam(learning_rate)
-trainer = RLTrainer(environment, model, huber_loss, optimizer, update='hard', update_rate=10000, replay_buffer_size=200000, callbacks=[epoch_callback])
+trainer = RLTrainer(environment, model, huber_loss, optimizer, frame_shape=(84, 84), update='hard', update_rate=10000, replay_buffer_size=200000, callbacks=[epoch_callback])
 
 with mlflow.start_run():
     mlflow.log_param('learning-rate', learning_rate)

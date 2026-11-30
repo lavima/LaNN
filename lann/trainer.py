@@ -259,14 +259,14 @@ class RLTrainer(Trainer):
                 reward = np.clip(reward, -1.0, 1.0)
                 total_reward += reward
 
-                state = replay_buffer.add_step(action, reward, done, frame)
-
                 if info['lives'] < num_lives:
                     done = np.array(1.0, dtype=np.float32)
                     num_lives = info['lives']
                 else:
                     done = np.array(terminated or truncated if self.reward_when_truncated else terminated, dtype=np.float32)
                 
+                state = replay_buffer.add_step(action, reward, done, frame)
+
                 if len(replay_buffer) < batch_size:
                     continue
 

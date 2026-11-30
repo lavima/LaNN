@@ -20,18 +20,18 @@ Args:
 """
 Transition = namedtuple('Transition', ['state', 'action', 'next_state', 'reward', 'done'])
 
-def make_env(id:str, resolution=(84, 84), color=False, num_frames_stacked=4):
+def make_env(id:str, resolution=(84, 84), color=False, stack_size=4):
     environment = gym.make(id)
     environment = ResizeObservation(environment, resolution)
     if not color:
         environment = GrayscaleObservation(environment)
-    if num_frames_stacked>1:
-        environment = FrameStackObservation(environment, num_frames_stacked)
+    if stack_size>1:
+        environment = FrameStackObservation(environment, stack_size)
     print(f'Created environment for {id}')
     return environment
 
 class ReplayBuffer:
-    def __init__(self, capacity, frame_shape, stack_size=4, frame_dtype=np=uint8, seed=0):
+    def __init__(self, capacity, frame_shape, stack_size=4, frame_dtype=np.uint8, seed=0):
         self.capacity = capacity
         self.stack_size = stack_size
 
@@ -97,20 +97,20 @@ class ReplayBuffer:
     """Start a new episode by adding the initial frame"""
     def start_episode(self, frame):
         self._write_frame(frame, first=True)
-        return _current_state()
+        return self._current_state()
 
     def add_step(self, action, reward, done, next_frame):
         i = self.pos
         
         self.actions[i] = action
-        self.rewards[i] = rewards
-        self.dones[i] = dones
+        self.rewards[i] = reward
+        self.dones[i] = done
         self.valid[i] = True
 
         self.num_transitions += 1
         self._write_frame(next_frame, first=False)
 
-        return _current_state()
+        return self._current_state()
 
     def sample(self, sample_size):
         if self.num_transitions == 0:
@@ -119,7 +119,7 @@ class ReplayBuffer:
         chosen = np.empty(0, dtype=np.int64)
         while len(chosen) < sample_size:
             candidates = self.rng.integers(0, self.size, size=2*sample_size)
-            chosen = np.concatenate([chosen, candidates[_is_valid(candidates)]])
+            chosen = np.concatenate([chosen, candidates[self._is_valid(candidates)]])
         indices = chosen[:sample_size]
 
         return Transition(self._stack(indices),

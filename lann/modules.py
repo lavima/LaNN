@@ -148,7 +148,11 @@ class Conv(Module):
         self.num_channels_out = num_channels_out
         self.window_size = tuple(window_size)
         self.strides = tuple(strides)
-        self.padding = tuple(padding)
+        if padding is str:
+            self.padding = padding
+        else:
+            self.padding = tuple(padding)
+        self.init_kernel = init_kernel
 
         self.kernel = init_kernel(random_key, tuple(window_size) + (num_channels_in, num_channels_out))
 
@@ -249,7 +253,7 @@ class Sequential(Module):
     """
 
     def __init__(self, layers=()):
-        self.layers = layers
+        self.layers = tuple(layers)
 
     def __call__(self, x):
         for layer in self.layers:
