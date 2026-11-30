@@ -10,8 +10,7 @@ from optax.losses import huber_loss
 
 from lann.trainer import RLTrainer
 from lann.reinforcement_learning import make_env
-from lann.models import Sequential
-from lann.modules import Linear, LinearActivation, Conv, Relu, Flatten
+from lann.modules import Linear, LinearActivation, Conv, Relu, Flatten, Sequential, Module
 from lann.activation import relu
 
 
@@ -28,6 +27,9 @@ random_key = jr.key(13)
 random_key, random_linear1, random_linear2, random_linear3, random_conv1, random_conv2, random_conv3= jr.split(random_key, 7)
 
 environment = make_env('ALE/Breakout-v5', resolution=(84, 84))
+
+class Process(Module):
+    def __call_(self, x):
 
 model = Sequential([
     Conv(num_channels_in=4, num_channels_out=32, window_size=(8, 8), strides=(4, 4), padding='VALID', random_key=random_conv1),
