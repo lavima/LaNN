@@ -224,11 +224,11 @@ class RLTrainer(Trainer):
                 loss_values = self.loss(quality_values, targets)
                 return jnp.mean(loss_values)
 
-            next_quality_values = jnp.max(target_model(transition_batch.next_state), axis=1)
+            next_quality_values = jnp.max(target_model(transition_batch.next_frame), axis=1)
 
             targets = transition_batch.reward + ((1.0 - transition_batch.done) * discount_factor * next_quality_values)
 
-            loss_value, gradients = value_and_grad(_batch_loss)(model, transition_batch.state, transition_batch.action, targets)
+            loss_value, gradients = value_and_grad(_batch_loss)(model, transition_batch.frame, transition_batch.action, targets)
             updates, optimizer_state = self.optimizer.update(gradients, optimizer_state, model)
             model = apply_updates(model, updates)
 
@@ -270,10 +270,7 @@ class RLTrainer(Trainer):
                 if len(replay_buffer) < batch_size:
                     continue
 
-                transitions = replay_buffer.sample(batch_size) 
-                transition_batch = tree_map(lambda *xs: np.stack(xs), *transitions)
-
-                self.model, optimizer_state, loss_value = _train_step(self.model, target_model, optimizer_state, transition_batch)
+                self.model, optimizer_state, loss_value = _train_step(self.model, target_model, optimizer_state, replay_buffer.sample(batch_size))
 
                 if self.update == 'soft':
                     target_model = tree_map(lambda a, b: a*(1-self.update_rate) + b*self.update_rate, target_model, self.model)

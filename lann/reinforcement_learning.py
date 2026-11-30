@@ -11,14 +11,14 @@ gym.register_envs(ale_py)
 named tuple with five fields.
 
 Args:
-    state: The current state
+    state: The current frame
     action: The chosen action
-    next_state: The resulting state
+    next_state: The resulting frame
     reward: The reward achieved from the transition
     done: Whether or not the transition resulted in either a termination (or truncation if 
         RLTrainer is initialized with reward_when_truncted)
 """
-Transition = namedtuple('Transition', ['state', 'action', 'next_state', 'reward', 'done'])
+Transition = namedtuple('Transition', ['frame', 'action', 'next_frame', 'reward', 'done'])
 
 def make_env(id:str, resolution=(84, 84), color=False, stack_size=4):
     environment = gym.make(id)
@@ -30,6 +30,14 @@ def make_env(id:str, resolution=(84, 84), color=False, stack_size=4):
     print(f'Created environment for {id}')
     return environment
 
+"""ReplayBuffer is a circular numpy array for storing game states.
+Arguments:
+    capacity: The maximum number of game states to store
+    frame_shape: The shape of each game frame
+    stack_size: The number of frames to stack in game state
+    frame_dtype: The dtype to use to store each game frame
+    seed: The random seed to use for sampling
+"""
 class ReplayBuffer:
     def __init__(self, capacity, frame_shape, stack_size=4, frame_dtype=np.uint8, seed=0):
         self.capacity = capacity
@@ -69,20 +77,23 @@ class ReplayBuffer:
         self.first[self.pos] = first
         self.size = min(self.size + 1, self.capacity)
 
-    def _current_state(self):
-        # Make the returned stack unaffected by overwrites
-        return self._stack(np.array([self.pos]))[0]
-
     def _stack(self, indices):
         stack_indices = np.arange(self.stack_size)
 
-        # Convert the indices two a two-dimensional array where each row represents a window.
+        # Convert the indices to a two-dimensional array where each row represents a 
+        # window i.e. [[i-(stack_size-1), i-(stack_size-2), ..., i], ...].
         # 1darray[:, None] + 1darray2 uses broadcasting to get a two-dimensional array of shape (\1darray\, \1darray2\)
         windows = (indices[:, None] + stack_indices - (self.stack_size - 1)) % self.capacity
+        # Find the positions of the last start of episodes in each window, if present
         last_start = np.where(self.first[windows], stack_indices, 0).max(axis=1)
+        # Sample from window so that frames indices before any start of episodes are truncated to the first episode
         windows = np.take_along_axis(windows, np.maximum(stack_indices, last_start[:, None]), axis=1)
 
         return self.frames[windows]
+
+    def _current_state(self):
+        # Make the returned stack unaffected by overwrites
+        return self._stack(np.array([self.pos]))[0]
 
     def _is_valid(self, indices):
         is_valid = self.valid[indices].copy()
@@ -124,7 +135,7 @@ class ReplayBuffer:
 
         return Transition(self._stack(indices),
                           self.actions[indices], 
-                          self._stack((indices+1) % self.capacity), 
+                          self._stack((indices + 1) % self.capacity), 
                           self.rewards[indices], 
                           self.dones[indices])
 

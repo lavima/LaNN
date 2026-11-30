@@ -148,7 +148,7 @@ class Conv(Module):
         self.num_channels_out = num_channels_out
         self.window_size = tuple(window_size)
         self.strides = tuple(strides)
-        if padding is str:
+        if isinstance(padding, str):
             self.padding = padding
         else:
             self.padding = tuple(padding)
