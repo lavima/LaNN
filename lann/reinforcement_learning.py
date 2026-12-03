@@ -7,18 +7,18 @@ from gymnasium.wrappers import ResizeObservation, GrayscaleObservation, FrameSta
 
 gym.register_envs(ale_py)
 
-"""Transition represents a transition from one state to another. It is implemented as a 
+"""Replay represents a transition from one state to another. It is implemented as a 
 named tuple with five fields.
 
 Args:
-    state: The current frame
+    state: The current state 
     action: The chosen action
-    next_state: The resulting frame
+    next_state: The resulting state
     reward: The reward achieved from the transition
     done: Whether or not the transition resulted in either a termination (or truncation if 
         RLTrainer is initialized with reward_when_truncted)
 """
-Transition = namedtuple('Transition', ['frame', 'action', 'next_frame', 'reward', 'done'])
+Replay = namedtuple('Replay', ['state', 'action', 'next_state', 'reward', 'done'])
 
 def make_env(id:str, resolution=(84, 84), color=False, stack_size=4):
     environment = gym.make(id)
@@ -133,9 +133,9 @@ class ReplayBuffer:
             chosen = np.concatenate([chosen, candidates[self._is_valid(candidates)]])
         indices = chosen[:sample_size]
 
-        return Transition(self._stack(indices),
-                          self.actions[indices], 
-                          self._stack((indices + 1) % self.capacity), 
-                          self.rewards[indices], 
-                          self.dones[indices])
+        return Replay(self._stack(indices),
+                      self.actions[indices], 
+                      self._stack((indices + 1) % self.capacity), 
+                      self.rewards[indices], 
+                      self.dones[indices])
 

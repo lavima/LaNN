@@ -8,6 +8,7 @@ from jax.lax import scan
 from jax.tree import flatten
 from optax import adam, apply_updates
 from optax.losses import softmax_cross_entropy_with_integer_labels
+from sklearn.datasets import make_classification
 
 from lann.metrics import PrecisionRecallFMeasure, Accuracy, Metrics
 from lann.modules import Sequential, LSTMCell, RNN, Linear
@@ -26,13 +27,14 @@ random_key, random_linear1, random_linear2, random_linear3, random_conv1, random
 
 random_key, random_x, random_y = jr.split(random_key, 3)
 
-x = jr.normal(random_x, (1000, 100, 10))
-y = jr.randint(random_y, (1000, 1), minval=0, maxval=10)
+x, y = make_classification(n_samples=10000, n_features=64*7, n_classes=4, n_informative=31)
+x = x.reshape(10000, 64, 7)
+y = y.reshape(10000, 4).astype(np.float32)
 
 model = Sequential([
-    RNN(LSTMCell(num_features_in=10, num_features_hidden=10)),
+    RNN(LSTMCell(num_features_in=70, num_features_hidden=10)),
     # RNN(LSTMCell(num_features_in=10, num_features_hidden=10)),
-    Linear(num_in=10, num_out=10, random_key=random_linear1) 
+    Linear(num_in=10, num_out=4, random_key=random_linear1) 
     ])
 
 params, treedef = flatten(model)

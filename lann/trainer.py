@@ -17,7 +17,7 @@ from optax import GradientTransformation, apply_updates
 from .pytree import Pytree
 from .modules import Module
 from .metrics import Metric
-from .reinforcement_learning import Transition, ReplayBuffer
+from .reinforcement_learning import ReplayBuffer
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +183,9 @@ class SupervisedTrainer(Trainer):
         return train_state 
 
 
-class RLTrainer(Trainer):
+"""DQNTrainer is an LaNN implementation of the DQN reinforcement learning 
+algorithm."""
+class DQNTrainer(Trainer):
 
     def __init__(self, environment, model, loss, optimizer, frame_shape, replay_buffer_size=1000000, update='soft', update_rate=0.00005, reward_when_truncated=True, summary_writer=None, callbacks=None):
         super().__init__(callbacks)
@@ -217,18 +219,18 @@ class RLTrainer(Trainer):
             return action
 
         @jax.jit
-        def _train_step(model, target_model, optimizer_state, transition_batch):
+        def _train_step(model, target_model, optimizer_state, replay_batch):
             def _batch_loss(model, states, actions, targets):
                 all_quality_values = model(states)
                 quality_values = jnp.take_along_axis(all_quality_values, actions[:, None], axis=1).squeeze()
                 loss_values = self.loss(quality_values, targets)
                 return jnp.mean(loss_values)
 
-            next_quality_values = jnp.max(target_model(transition_batch.next_frame), axis=1)
+            next_quality_values = jnp.max(target_model(replay_batch.next_state), axis=1)
 
-            targets = transition_batch.reward + ((1.0 - transition_batch.done) * discount_factor * next_quality_values)
+            targets = replay_batch.reward + ((1.0 - replay_batch.done) * discount_factor * next_quality_values)
 
-            loss_value, gradients = value_and_grad(_batch_loss)(model, transition_batch.frame, transition_batch.action, targets)
+            loss_value, gradients = value_and_grad(_batch_loss)(model, replay_batch.state, replay_batch.action, targets)
             updates, optimizer_state = self.optimizer.update(gradients, optimizer_state, model)
             model = apply_updates(model, updates)
 
@@ -244,8 +246,8 @@ class RLTrainer(Trainer):
         loss_value = 0.0
 
         for epoch in range(num_epochs):
-            frame, _ = self.environment.reset()
-            state = replay_buffer.start_episode(frame)
+            state, _ = self.environment.reset()
+            state = replay_buffer.start_episode(state)
             num_lives = self.environment.unwrapped.ale.lives()
 
             total_reward = 0
@@ -253,7 +255,7 @@ class RLTrainer(Trainer):
             for step_count in count():
 
                 action = _select_action(state) 
-                frame, reward, terminated, truncated, info = self.environment.step(action)
+                state, reward, terminated, truncated, info = self.environment.step(action)
                 total_step_counter += 1
 
                 reward = np.clip(reward, -1.0, 1.0)
@@ -265,7 +267,7 @@ class RLTrainer(Trainer):
                 else:
                     done = np.array(terminated or truncated if self.reward_when_truncated else terminated, dtype=np.float32)
                 
-                state = replay_buffer.add_step(action, reward, done, frame)
+                state = replay_buffer.add_step(action, reward, done, state)
 
                 if len(replay_buffer) < batch_size:
                     continue

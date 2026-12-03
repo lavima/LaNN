@@ -8,7 +8,7 @@ from datetime import datetime
 from optax import adam
 from optax.losses import huber_loss
 
-from lann.trainer import RLTrainer
+from lann.trainer import DQNTrainer
 from lann.reinforcement_learning import make_env
 from lann.modules import Linear, LinearActivation, Conv, Relu, Flatten, Sequential, Module
 from lann.activation import relu
@@ -51,8 +51,8 @@ def epoch_callback(model, epoch, loss, reward, steps):
 
 learning_rate = 2e-4
 optimizer = adam(learning_rate)
-trainer = RLTrainer(environment, model, huber_loss, optimizer, frame_shape=(84, 84), update='hard', update_rate=10000, replay_buffer_size=200000, callbacks=[epoch_callback])
+trainer = DQNTrainer(environment, model, huber_loss, optimizer, frame_shape=(84, 84), update='hard', update_rate=20000, replay_buffer_size=1000000, callbacks=[epoch_callback])
 
 with mlflow.start_run():
     mlflow.log_param('learning-rate', learning_rate)
-    trainer.train(num_epochs=10000)
+    trainer.train(num_epochs=40000)
