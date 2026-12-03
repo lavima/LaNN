@@ -19,6 +19,9 @@ def max_pool(
     Returns:
         
     """
+    if strides is None:
+        strides = window_size
+
     return reduce_window(
         inputs, 
         computation=max, 

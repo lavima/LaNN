@@ -104,7 +104,8 @@ def scaled_variance(
             # Scole the variance scale factor to account for the truncated variation 
             return jr.truncated_normal(random_key, -2, 2, shape, dtype=dtype) * (jnp.sqrt(scale) / jnp.array(0.87962566103423978, dtype=dtype))
         elif distribution == 'uniform':
-            return jr.uniform(random_key, shape, dtype=dtype) * jnp.sqrt(3 * scale)
+            limit = jnp.sqrt(3 * scale)
+            return jr.uniform(random_key, shape, dtype=dtype, minval=-L, maxval=L) 
         else:
             raise ValueError(f'Unknown distribution {distribution}')
 
@@ -115,7 +116,7 @@ def glorot_normal(
         out_axis: Sequence[int]|int = -1, 
         batch_axis: Sequence[int]|int = (),
         truncate: bool = False):
-    return scaled_variance(type='glorot', distribution='normal' if not truncate else 'trancated_normal', in_axis=in_axis, out_axis=out_axis, batch_axis=batch_axis)
+    return scaled_variance(type='glorot', distribution='normal' if not truncate else 'truncated_normal', in_axis=in_axis, out_axis=out_axis, batch_axis=batch_axis)
 
 def glorot_uniform(
         in_axis: Sequence[int]|int = -2, 

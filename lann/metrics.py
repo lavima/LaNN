@@ -129,6 +129,7 @@ class Accuracy(_SummedState):
             classification = jnp.where(logits>0.0, 1, 0)
         else:
             classification = jnp.argmax(logits, axis=1) 
+        y = jnp.reshape(y, classification.shape)
         self.num_correct += jnp.sum(classification == y)
         self.num_total += logits.shape[0] 
 
@@ -168,24 +169,25 @@ class PrecisionRecallFMeasure(_SummedState):
             classification = jnp.where(logits>0.0, 1, 0)
         else:
             classification = jnp.argmax(logits, axis=1) 
+        y = jnp.reshape(y, classification.shape)
 
         def _compute_class_stats(c):
-            correct = classification == y
-            incorrect = ~correct
+            y_is_c = c == y
+            y_not_c = ~y_is_c
             classification_is_c = classification == c
             classification_not_c = ~classification_is_c
 
-            tp = jnp.sum(correct & classification_is_c, dtype=jnp.float32)
-            fp = jnp.sum(incorrect & classification_is_c, dtype=jnp.float32)
-            fn = jnp.sum(incorrect & classification_not_c, dtype=jnp.float32)
+            tp = jnp.sum(y_is_c & classification_is_c, dtype=jnp.float32)
+            fp = jnp.sum(y_not_c & classification_is_c, dtype=jnp.float32)
+            fn = jnp.sum(y_is_c & classification_not_c, dtype=jnp.float32)
 
             return tp, fp, fn
 
         if self.num_classes==2:
             tp, fp, fn = _compute_class_stats(1)
-            self.true_positives = tp
-            self.false_positives = fp
-            self.false_negatives = fn
+            self.true_positives += tp
+            self.false_positives += fp
+            self.false_negatives += fn
         elif self.num_classes>2 and self.average=='micro':
             correct = classification == y
             incorrect = ~correct
@@ -195,9 +197,9 @@ class PrecisionRecallFMeasure(_SummedState):
         elif self.num_classes>2 and self.average=='macro':
             classes = jnp.arange(self.num_classes)
             tps, fps, fns = jax.vmap(_compute_class_stats)(classes)
-            self.true_positives = tps
-            self.false_positives = fps
-            self.false_negatives = fns
+            self.true_positives += tps
+            self.false_positives += fps
+            self.false_negatives += fns
         else:
             raise ValueError(f'Incompatible values for num_classes and/or average. Got ({self.num_classes}, {self.average})')
 
@@ -221,7 +223,7 @@ class PrecisionRecallFMeasure(_SummedState):
         if self.num_classes==2 or self.average=='micro':
             precision = self.true_positives/(self.true_positives + self.false_positives)
             recall = self.true_positives/(self.true_positives + self.false_negatives)
-            fmeasure = ((1 + self.beta**2)*precision*recall)/(self.beta*precision + recall)
+            fmeasure = ((1 + self.beta**2)*precision*recall)/(self.beta**2*precision + recall)
             return {
                 'precision': precision,
                 'recall': recall,
