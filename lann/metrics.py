@@ -86,9 +86,15 @@ class Metrics(Metric):
         return {name: value for score in scores for name, value in score.items()}
 
     def reset(self):
-        jax.debug.callback(log_metrics_init, self.metrics)
+        jax.debug.callback(log_metrics_reset, self.metrics)
         self.metrics = [x.reset() for x in self.metrics]
         return self
+
+    def reduce(self):
+        return [x.reduce() for x in self.metrics]
+
+
+    def merge(self, other):
     
 
 class _SummedState(Metric):
