@@ -161,7 +161,14 @@ class Conv(Module):
         jax.debug.callback(log_conv_shape, inputs.shape, self.kernel.shape, outputs.shape)
         return outputs
 
-class LSTMCell(Module):
+class RNNCell(Module):
+    def initial_carry(self, batch_size: int, dtype=jnp.float32):
+        raise NotImplementedError()
+
+    def __call__(self, carry, inputs):
+        raise NotImplementedError()
+
+class LSTMCell(RNNCell):
     num_features_in:int = static_field()
     num_features_hidden:int = static_field()
 
@@ -186,34 +193,31 @@ class LSTMCell(Module):
         self.w_o = linear_ih(random_key=random_wo)
         self.u_o = linear_hh(random_key=random_uo)
 
-    def __call__(self, x, c, y):
-        f = sigmoid(self.w_f(x) + self.u_f(y))
-        i = sigmoid(self.w_i(x) + self.u_i(y))
-        z = tanh(self.w_z(x) + self.u_z(y))
-        o = sigmoid(self.w_o(x) + self.u_o(y))
+    def initial_carry(self, batch_size: int, dtype=jnp.float32):
+        return (jnp.zeros((batch_size, self.num_features_hidden), dtype=dtype), jnp.zeros((batch_size, self.num_features_hidden), dtype=dtype))
+
+    def __call__(self, carry, x):
+        c, h = carry
+        f = sigmoid(self.w_f(x) + self.u_f(h))
+        i = sigmoid(self.w_i(x) + self.u_i(h))
+        z = tanh(self.w_z(x) + self.u_z(h))
+        o = sigmoid(self.w_o(x) + self.u_o(h))
         c = i*z+c*f
         y = o*tanh(c)
-        return y, c
+        return (c, y), y 
 
 class RNN(Module):
     def __init__(self, cell):
         self.cell = cell
 
     def __call__(self, inputs):
+        carry = self.cell.initial_carry(inputs.shape[0], inputs.dtype) 
+        final_carry, outputs = jax.lax.scan(self.cell, carry, jnp.swapaxes(inputs, 0, 1))
+        return jnp.swapaxes(outputs, 0, 1)
         
-        def time_step(carry, input):
-            y, c = carry
-            y, c = self.cell(input, c, y)
-            return (y, c), y 
-
-        batch_size = inputs.shape[0]
-
-        carry = (jnp.zeros((batch_size, self.cell.num_features_hidden), dtype=jnp.float32), jnp.zeros((batch_size, self.cell.num_features_hidden), dtype=jnp.float32))
-
-        final_carry, outputs = jax.lax.scan(time_step, carry, jnp.swapaxes(inputs, 0, 1))
-
-        return jnp.swapaxes(outputs, 0, 1)[:,-1,:]
-        
+class LastStep(Module):
+    def __call__(self, inputs):
+        return inputs[:, -1, :]
 
 class MaxPool(Module):
     """MaxPool provides a module wrapper for lann.functions.max_pool
@@ -265,63 +269,4 @@ class Sequential(Module):
 
     def extend(self, layers):
         return Sequential(self.layers + tuple(layers))
-
-
-# Pytree implementation inspired by equinox. I don't like the code generation. 
-# Replaced for now by Pytree baseclass
-#
-# TODO It seems like it should be possible to do without the code generation.
-#
-# _FLATTEN_NAME = 'flatten'
-# _UNFLATTEN_NAME = 'unflatten'
-# _SOURCE_FLATTEN = '''
-# def flatten(self):
-#     return ({children}, {aux_data})
-# '''
-# _SOURCE_UNFLATTEN = '''
-# def unflatten(cls, aux_data, children):
-#     obj = object.__new__(cls)
-#     {setters_children}
-#     {setters_aux_data}
-#     return obj
-# '''
-#
-# def _generate_pytree_funs(cls:type, fields:tuple[Field[Any], ...]):
-#      children = []
-#     aux_data = []
-#     for f in fields:
-#         if f.metadata.get('static', False):
-#             aux_data.append(f.name)
-#         else:
-#             children.append(f.name)
-#
-#     source_children = '()' if len(children)==0 else f'({', '.join(['self.' + a for a in children])},)'
-#     source_aux_data = '()' if len(aux_data)==0 else f'({', '.join(['self.' + a for a in aux_data])},)'
-#     source_flatten = _SOURCE_FLATTEN.format(name=_FLATTEN_NAME, children=source_children, aux_data=source_aux_data)
-#     print(source_flatten)
-#
-#     source_setters_children = [a + b for a, b in zip(['obj.'+a for a in children], [f'=children[{a}]' for a in range(len(children))])]
-#     source_setters_aux_data = [a + b for a, b in zip(['obj.'+a for a in aux_data], [f'=aux_data[{a}]' for a in range(len(aux_data))])]
-#     source_unflatten = _SOURCE_UNFLATTEN.format(
-#         setters_children='\n    '.join(source_setters_children), 
-#         setters_aux_data='\n    '.join(source_setters_aux_data))
-#     print(source_unflatten)
-#
-#     namespace = {}
-#     exec(compile(source_flatten, _FLATTEN_NAME, 'exec'), namespace)
-#     exec(compile(source_unflatten, _UNFLATTEN_NAME, 'exec'), namespace)
-#     flatten_fun = namespace[_FLATTEN_NAME]
-#     unflatten_fun = namespace[_UNFLATTEN_NAME]
-#
-#     return flatten_fun, unflatten_fun
-#
-#
-# @dataclass_transform(field_specifiers=(Field, field))
-# class ModuleMeta(ABCMeta):
-#     def __new__(mcs, name, bases, dct):
-#         cls = super().__new__(mcs, name, bases, dct)
-#         cls = dataclass(init=False)(cls)
-#         flatten_fun, unflatten_fun = _generate_pytree_funs(cls, dataclasses.fields(cls))
-#         register_pytree_node(cls, flatten_fun, partial(unflatten_fun, cls))
-#         return cls
 

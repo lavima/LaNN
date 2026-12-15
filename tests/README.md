@@ -17,8 +17,8 @@ From the repository root, using the project virtualenv:
 .venv/LaNN/bin/python -m pytest tests/test_metrics.py -k macro -v   # a subset
 ```
 
-Expected result today: **212 passed, 23 xfailed** (the 23 expected failures
-are the documented bugs).
+Expected result today: **279 passed** (no open known bugs). The bugs BUG-01 to BUG-22 are
+fixed, and their tests are now ordinary regression tests.
 
 Requirements: the package's runtime dependencies (jax, numpy, optax, gymnasium,
 ale-py, kagglehub) plus pytest. The tests force `JAX_PLATFORMS=cpu` so that
@@ -35,14 +35,14 @@ required, because the MNIST download is monkeypatched.
 | `test_activation.py` | sigmoid, softmax (stability, shift invariance), tanh, relu, linear; jit/grad |
 | `test_functions.py` | `max_pool` (known values, padding, strides, channels), `flatten` |
 | `test_initializers.py` | `zeros`, Glorot/He normal, truncated and uniform; variance checked statistically for dense, conv (HWIO), sequence axes and batch axes; dtype, determinism, errors |
-| `test_pytree.py` | `static_field`, static/dynamic partitioning, inheritance, treedefs, key paths, tree_map/jit/grad round trips |
+| `test_pytree.py` | `static_field` (defaults, default factories, missing values), static/dynamic partitioning, inheritance, treedefs, key paths, tree_map/jit/grad round trips, freezing and `replace` |
 | `test_utils.py` | `dot_dict` attribute access and pytree registration |
-| `test_modules.py` | `Linear`, `LinearActivation`, `Conv`, `LSTMCell` (against the LSTM equations), `RNN` (against an explicit loop), `MaxPool`, `Flatten`, `Relu`, `Sequential` (including an end-to-end optax step), `iter_modules` |
+| `test_modules.py` | `Linear`, `LinearActivation`, `Conv`, `RNNCell` (abstract interface), `LSTMCell` (`initial_carry`, the `(carry, x) -> (carry, h)` step against the LSTM equations) as a single layer and stacked in 1-3 layers inside one cell (against an unrolled reference, with jit, gradients to every layer and training), `RNN` with any `RNNCell` (full `(B, T, H)` sequence against an explicit loop and the LSTM reference, jit, gradients, trained `Sequential`) and stacked with `Sequential`, `LastStep`, `MaxPool`, `Flatten`, `Relu`, `Sequential` (including an end-to-end optax step), `iter_modules` |
 | `test_metrics.py` | `Accuracy`, `PrecisionRecallFMeasure` (binary, micro, macro), `Metrics`; accumulate, reset, jit, merge, reduce |
 | `test_evaluator.py` | `SupervisedEvaluator` with no metric, one metric and a collection |
 | `test_trainer.py` | `TrainState`, callback hook order and early stopping, `SupervisedTrainer` (convergence, batching, step counter, metrics, determinism, immutability), `PrintEpochCallback`, `DQNTrainer` (validation and loop, using a fake Atari environment) |
-| `test_validator.py` | `HoldoutValidator` split sizes, disjointness, shuffling, explicit indices, error handling, end-to-end run |
-| `test_reinforcement_learning.py` | `ReplayBuffer` stacking, episode boundaries, sampling invariants, wraparound; `make_env` with real ALE Breakout (marked `slow`) |
+| `test_validator.py` | `HoldoutValidator` split sizes, disjointness, shuffling, explicit indices, a missing split derived from the other two, error handling, end-to-end run |
+| `test_reinforcement_learning.py` | `ReplayBuffer` stacking, episode boundaries, sampling invariants, wraparound, capacity validation; `make_env` with real ALE Breakout (marked `slow`) |
 | `test_datasets.py` | `load_mnist` against synthetic IDX files |
 | `test_packaging.py` | `pyproject.toml` compared with the actual imports and syntax |
 | `KNOWN_ISSUES.md` | **Bug report**: all defects found, with location, reproduction and suggested fix |

@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 
 from lann import initializers as init
-from helpers import known_bug
 
 KEY = jr.key(7)
 

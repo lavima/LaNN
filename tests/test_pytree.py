@@ -4,7 +4,8 @@
 Subclasses are registered with JAX automatically. Attributes declared with
 ``static_field()`` at class level are stored as auxiliary (static) data, and
 every other instance attribute that exists when ``__init__`` returns becomes a
-pytree child (a leaf or a subtree).
+pytree child (a leaf or a subtree). Instances are frozen after ``__init__``, and
+``replace`` returns a modified copy.
 """
 import dataclasses
 
@@ -140,12 +141,93 @@ class _WithDefault(Pytree):
         self.b = jnp.ones(2)
 
 
+class _WithFactory(Pytree):
+    a: list = static_field(default_factory=lambda: [1, 2])
 
-class TestKnownLimitations:
+    def __init__(self):
+        self.b = jnp.ones(1)
+
+
+class _MissingStatic(Pytree):
+    a: int = static_field()
+
+    def __init__(self):
+        self.b = jnp.ones(1)
+
+
+class TestStaticDefaults:
     def test_static_field_default_is_applied(self):
-        """A static field with a default and no assignment in __init__ should
-        read as the default and survive flattening."""
+        """A static field with a default and no assignment in __init__ reads
+        as the default and survives flattening."""
         obj = _WithDefault()
         assert obj.a == 3
         assert jax.tree.map(lambda x: x, obj).a == 3
+
+    def test_default_factory_called_per_instance(self):
+        """default_factory gives each instance its own value."""
+        a, b = _WithFactory(), _WithFactory()
+        assert a.a == [1, 2] and a.a is not b.a
+
+    def test_init_overrides_default(self):
+        """A value assigned in __init__ wins over the declared default."""
+        class Override(_WithDefault):
+            def __init__(self):
+                super().__init__()
+                self.a = 7
+
+        assert Override().a == 7
+
+    def test_static_field_without_value_or_default_rejected(self):
+        """A static field that __init__ never sets and has no default raises
+        TypeError at construction instead of failing later in flatten."""
+        with pytest.raises(TypeError, match="did not set static field"):
+            _MissingStatic()
+
+    def test_static_fields_not_left_on_class(self):
+        """The Field objects are removed from the class, so an instance never
+        reads a dataclasses.Field by accident."""
+        assert "name" not in vars(Point)
+        assert not isinstance(getattr(Point, "name", None), dataclasses.Field)
+
+
+class TestImmutability:
+    def test_setattr_after_init_raises(self):
+        """Instances are frozen once __init__ returns."""
+        p = Point(jnp.ones(1), jnp.ones(1))
+        with pytest.raises(AttributeError, match="frozen"):
+            p.x = jnp.zeros(1)
+        with pytest.raises(AttributeError, match="frozen"):
+            p.new_attribute = 1
+
+    def test_delattr_raises(self):
+        """Attributes cannot be deleted from a frozen instance."""
+        p = Point(jnp.ones(1), jnp.ones(1))
+        with pytest.raises(AttributeError, match="frozen"):
+            del p.x
+
+    def test_unflattened_instances_are_frozen(self):
+        """Objects rebuilt by tree_map/jit are frozen as well."""
+        q = jax.tree.map(lambda a: a, Point(jnp.ones(1), jnp.ones(1)))
+        with pytest.raises(AttributeError, match="frozen"):
+            q.x = jnp.zeros(1)
+
+    def test_replace_returns_modified_copy(self):
+        """replace builds a new frozen instance with the given attributes
+        changed (children and static fields alike) and leaves the original
+        untouched."""
+        p = Point(jnp.ones(1), jnp.ones(1), name="a")
+        q = p.replace(x=jnp.zeros(1), name="b")
+        assert type(q) is Point and q is not p
+        np.testing.assert_array_equal(q.x, [0.0])
+        np.testing.assert_array_equal(p.x, [1.0])
+        assert (p.name, q.name) == ("a", "b")
+        assert q._pytree_fields == p._pytree_fields
+        assert jax.tree.structure(q) == jax.tree.structure(Point(jnp.ones(1), jnp.ones(1), name="b"))
+        with pytest.raises(AttributeError, match="frozen"):
+            q.x = jnp.ones(1)
+
+    def test_replace_unknown_attribute_raises(self):
+        """replace cannot add attributes that the instance does not have."""
+        with pytest.raises(AttributeError, match="unknown"):
+            Point(jnp.ones(1), jnp.ones(1)).replace(unknown=1)
 

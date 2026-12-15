@@ -62,14 +62,14 @@ class HoldoutValidator(Validator[HoldoutResult]):
             if not (0.0 < val_fraction+test_fraction < 1.0):
                 raise ValueError('The sum of the specified fractions must be in the range (0, 1)')
 
-            available_indices = jnp.arange(x.shape[0]) 
+            all_indices = jnp.arange(x.shape[0]) 
             num_val = int(x.shape[0] * val_fraction)
             num_test = int(x.shape[0] * test_fraction)
             if shuffle:
-                available_indices = jr.permutation(random_key, available_indices)
-            val_indices = available_indices[:num_val]
-            test_indices = available_indices[num_val:num_val+num_test]
-            train_indices = available_indices[num_val+num_test:]
+                all_indices = jr.permutation(random_key, all_indices)
+            val_indices = all_indices[:num_val]
+            test_indices = all_indices[num_val:num_val+num_test]
+            train_indices = all_indices[num_val+num_test:]
         elif train_indices is None or val_indices is None or test_indices is None:
             raise ValueError('Provide either val_fraction and test_fraction or pre-split indices')
 

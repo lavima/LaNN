@@ -10,7 +10,6 @@ import tomllib
 import warnings
 from pathlib import Path
 
-from helpers import known_bug
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "lann"

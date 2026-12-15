@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from lann.reinforcement_learning import Replay, ReplayBuffer, make_env
-from helpers import known_bug, time_limit
+from helpers import time_limit
 
 SHAPE = (2, 2)
 
@@ -191,18 +191,22 @@ class TestReplayBufferWraparound:
         assert ids(b.state)[:, -1].min() >= 40 - 12
         check_sample_invariants(b, {0: 40})
 
-    def test_tiny_capacity_rejected_or_sample_terminates(self):
-        """With capacity == stack_size, every stored transition overlaps the
-        write head once the buffer is full, so no index is valid and
-        sample() never returns. Expected: reject the configuration with
-        ValueError, or return a sample."""
-        try:
-            buf = make_buffer(capacity=4, stack_size=4)
-        except ValueError:
-            return
-        play_episode(buf, 0, 10)
+    @pytest.mark.parametrize("capacity", [2, 4])
+    def test_capacity_not_above_stack_size_rejected(self, capacity):
+        """With capacity <= stack_size, every stored transition overlaps the
+        write head once the buffer is full, so no index would be valid and
+        sample() could never return. The constructor rejects it."""
+        with pytest.raises(ValueError, match="capacity"):
+            make_buffer(capacity=capacity, stack_size=4)
+
+    def test_smallest_valid_capacity_samples(self):
+        """capacity = stack_size + 1 is accepted and sampling terminates after
+        the buffer has wrapped around several times."""
+        buf = make_buffer(capacity=5, stack_size=4)
+        play_episode(buf, 0, 20)
         with time_limit(3):
-            buf.sample(1)
+            b = buf.sample(8)
+        check_sample_invariants(b, {0: 20})
 
 
 @pytest.mark.slow

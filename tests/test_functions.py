@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from lann.functions import flatten, max_pool
-from helpers import known_bug
 
 
 def _grid(h=4, w=4, c=1, n=1):

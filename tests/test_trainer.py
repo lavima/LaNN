@@ -236,15 +236,21 @@ class TestSupervisedTrainer:
         assert rec.metrics[0]["accuracy"] == 0.0
 
     def test_dataset_smaller_than_batch(self):
-        """With fewer samples than batch_size no step runs, and the average loss
-        is computed as 0/0. Expected: a clear ValueError or a finite loss."""
+        """With fewer samples than batch_size no step could run and the average
+        loss would be 0/0, so train raises ValueError before training."""
         rec = Recorder()
-        try:
+        with pytest.raises(ValueError, match="batch_size"):
             SupervisedTrainer(optax.sgd(0.01), mse, callbacks=[rec]).train(
                 Linear(num_in=1, num_out=1), jnp.ones((3, 1)), jnp.ones((3, 1)), num_epochs=1, batch_size=5)
-        except ValueError:
-            return
-        assert math.isfinite(rec.losses[0])
+        assert rec.events == []
+
+    def test_dataset_equal_to_batch(self):
+        """Exactly batch_size samples is allowed: one step per epoch, finite loss."""
+        rec = Recorder()
+        SupervisedTrainer(optax.sgd(0.01), mse, callbacks=[rec]).train(
+            Linear(num_in=1, num_out=1), jnp.ones((5, 1)), jnp.ones((5, 1)), num_epochs=2, batch_size=5)
+        assert rec.events.count("step_end") == 2
+        assert all(math.isfinite(loss) for loss in rec.losses)
 
 
 # --------------------------------------------------------------------------- PrintEpochCallback

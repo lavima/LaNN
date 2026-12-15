@@ -131,15 +131,22 @@ def test_result_type():
     assert isinstance(result.train_state, TrainState)
 
 
-def test_missing_train_indices():
-    """Passing val_indices and test_indices without train_indices must not
-    train on x[None] (an extra axis, 0 batches). Expected: ValueError, or
-    training on the remaining rows."""
-    try:
-        _, trainer, _, _ = run(val_indices=jnp.arange(0, 5), test_indices=jnp.arange(5, 10))
-    except ValueError:
-        return
-    assert trainer.calls[0][0].shape == (N - 10, 1)
+@pytest.mark.parametrize("given,derived", [
+    (("val", "test"), "train"),
+    (("train", "val"), "test"),
+    (("train", "test"), "val"),
+])
+def test_missing_split_is_the_remaining_rows(given, derived):
+    """With index sets for two of the three splits, the third split is every
+    row not used by the other two (in ascending order), and the explicit sets
+    are used as given."""
+    explicit = {"train": jnp.arange(20, 30), "val": jnp.arange(0, 5), "test": jnp.arange(5, 10)}
+    _, _, train_ids, (_, val_ids, test_ids) = run(**{f"{k}_indices": explicit[k] for k in given})
+    got = {"train": list(train_ids), "val": list(val_ids), "test": list(test_ids)}
+    for k in given:
+        assert got[k] == list(np.asarray(explicit[k]))
+    used = set().union(*(got[k] for k in given))
+    assert got[derived] == [i for i in range(N) if i not in used]
 
 
 def test_end_to_end_with_real_components(linear_regression_data):
