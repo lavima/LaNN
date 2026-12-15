@@ -15,8 +15,10 @@ class Metric(Pytree):
     Base class for all metrics. Internal states must be non-static to pass 
     Pytree boundary."""
 
-    def __init__(self):
-        self.reset()
+    def __new__(cls, *args, **kwargs):
+        if cls is Metric:
+            raise NotImplementedError(f'{cls.__name__} cannot be instantiated directly.')
+        return super().__new__(cls)
 
     def update(self, logits, y):
         """
@@ -75,11 +77,10 @@ class Metrics(Metric):
     def __init__(self, metrics: Sequence[Metric]):
         jax.debug.callback(log_metrics_init, metrics)
         self.metrics = list(metrics)
-        super().__init__()
 
     def update(self, logits, y):
-        self.metrics = [x.update(logits, y) for x in self.metrics]
-        return self
+        updated = [x.update(logits, y) for x in self.metrics]
+        return self.replace(metrics=updated)
     
     def compute(self):
         scores = [x.compute() for x in self.metrics]
@@ -87,22 +88,24 @@ class Metrics(Metric):
 
     def reset(self):
         jax.debug.callback(log_metrics_reset, self.metrics)
-        self.metrics = [x.reset() for x in self.metrics]
-        return self
+        resat = [x.reset() for x in self.metrics]
+        return self.replace(metrics=resat)
 
     def reduce(self):
-        return [x.reduce() for x in self.metrics]
-
+        reduced = [x.reduce() for x in self.metrics]
+        return self.replace(metrics=reduced)
 
     def merge(self, other):
+        merged = [x.merge(y) for (x, y) in zip(self.metrics, other.metrics)]
+        return self.replace(metrics=merged)
     
 
 class _SummedState(Metric):
     def reduce(self):
-        return jax.tree.map(lambda x: jnp.sum(x, axis=0), self)
+        return map(lambda x: jnp.sum(x, axis=0), self)
 
     def merge(self, other):
-        return jax.tree.map(lambda x, y: x + y, self, other)
+        return map(lambda x, y: x + y, self, other)
 
 
 def _log_accuracy_update(num_correct, num_total, classification_shape, y_shape):
@@ -117,7 +120,9 @@ class Accuracy(_SummedState):
     If using for binary classification with a single output, the target $y$ must be of 
     shape $(\mbox{batch_size},1)$. 
     """
-    # TODO test if making the output layer (n,) instead of (n,1) fixes this
+    def __init__(self):
+        self.num_correct = jnp.zeros((), dtype=jnp.int32)
+        self.num_total = jnp.zeros((), dtype=jnp.float32)
 
     def update(self, logits, y):
         """
@@ -136,20 +141,20 @@ class Accuracy(_SummedState):
         else:
             classification = jnp.argmax(logits, axis=1) 
         y = jnp.reshape(y, classification.shape)
-        self.num_correct += jnp.sum(classification == y)
-        self.num_total += logits.shape[0] 
+        num_correct = self.num_correct + jnp.sum(classification == y)
+        num_total = self.num_total + logits.shape[0] 
 
-        jax.debug.callback(_log_accuracy_update, self.num_correct, self.num_total, classification.shape, y.shape)
+        jax.debug.callback(_log_accuracy_update, num_correct, num_total, classification.shape, y.shape)
 
-        return self
+        return self.replace(num_correct=num_correct, num_total=num_total)
 
     def compute(self):
         return {'accuracy': self.num_correct/self.num_total }
         
     def reset(self):
-        self.num_total = jnp.zeros((), dtype=jnp.float32)
-        self.num_correct = jnp.zeros((), dtype=jnp.int32)
-        return self
+        num_correct = jnp.zeros((), dtype=jnp.int32)
+        num_total = jnp.zeros((), dtype=jnp.float32)
+        return self.replace(num_correct=num_correct, num_total=num_total)
 
 def _log_precisionrecallfmeasure_update(true_positives, false_positives, false_negatives):
     logger.debug(f'PrecisionRecallFMeasure.update: true_positives: {true_positives} false_positives: {false_positives} false_negatives: {false_negatives}')
@@ -168,7 +173,17 @@ class PrecisionRecallFMeasure(_SummedState):
         self.average = average
         self.beta = beta
 
-        super().__init__()
+        if self.num_classes==2 or self.average=='micro':
+            self.true_positives = jnp.zeros((), dtype=jnp.float32)
+            self.false_positives = jnp.zeros((), dtype=jnp.float32)
+            self.false_negatives = jnp.zeros((), dtype=jnp.float32)
+        elif self.num_classes>2 and self.average=='macro':
+            self.true_positives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
+            self.false_positives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
+            self.false_negatives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
+        else:
+            raise ValueError(f'Incompatible values for num_classes and/or average. Got ({self.num_classes}, {self.average})')
+
 
     def update(self, logits, y):
         if logits.shape[-1] == 1:
@@ -191,39 +206,41 @@ class PrecisionRecallFMeasure(_SummedState):
 
         if self.num_classes==2:
             tp, fp, fn = _compute_class_stats(1)
-            self.true_positives += tp
-            self.false_positives += fp
-            self.false_negatives += fn
+            true_positives = self.true_positives + tp
+            false_positives = self.false_positives + fp
+            false_negatives = self.false_negatives + fn
         elif self.num_classes>2 and self.average=='micro':
             correct = classification == y
             incorrect = ~correct
-            self.true_positives += jnp.sum(correct, dtype=jnp.float32)
-            self.false_positives += jnp.sum(incorrect, dtype=jnp.float32)
-            self.false_negatives += jnp.sum(incorrect, dtype=jnp.float32)
+            true_positives = self.true_positives + jnp.sum(correct, dtype=jnp.float32)
+            false_positives = self.false_positives + jnp.sum(incorrect, dtype=jnp.float32)
+            false_negatives = self.false_negatives + jnp.sum(incorrect, dtype=jnp.float32)
         elif self.num_classes>2 and self.average=='macro':
             classes = jnp.arange(self.num_classes)
             tps, fps, fns = jax.vmap(_compute_class_stats)(classes)
-            self.true_positives += tps
-            self.false_positives += fps
-            self.false_negatives += fns
+            true_positives = self.true_positives + tps
+            false_positives = self.false_positives + fps
+            false_negatives = self.false_negatives + fns
         else:
             raise ValueError(f'Incompatible values for num_classes and/or average. Got ({self.num_classes}, {self.average})')
 
-        jax.debug.callback(_log_precisionrecallfmeasure_update, self.true_positives, self.false_positives, self.false_negatives)
-        return self
+        jax.debug.callback(_log_precisionrecallfmeasure_update, true_positives, false_positives, false_negatives)
+
+        return self.replace(true_positives=true_positives, false_positives=false_positives, false_negatives=false_negatives)
 
     def reset(self):
         if self.num_classes==2 or self.average=='micro':
-            self.true_positives = jnp.zeros((), dtype=jnp.float32)
-            self.false_positives = jnp.zeros((), dtype=jnp.float32)
-            self.false_negatives = jnp.zeros((), dtype=jnp.float32)
+            true_positives = jnp.zeros((), dtype=jnp.float32)
+            false_positives = jnp.zeros((), dtype=jnp.float32)
+            false_negatives = jnp.zeros((), dtype=jnp.float32)
         elif self.num_classes>2 and self.average=='macro':
-            self.true_positives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
-            self.false_positives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
-            self.false_negatives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
+            true_positives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
+            false_positives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
+            false_negatives = jnp.zeros((self.num_classes,), dtype=jnp.float32)
         else:
             raise ValueError(f'Incompatible values for num_classes and/or average. Got ({self.num_classes}, {self.average})')
-        return self
+
+        return self.replace(true_positives=true_positives, false_positives=false_positives, false_negatives=false_negatives)
 
     def compute(self):
         if self.num_classes==2 or self.average=='micro':

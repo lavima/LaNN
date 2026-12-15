@@ -3,7 +3,7 @@ name = "lann"
 version = "0.0.1"
 description = "LaViMa Neural Network playground"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.12"
 license = { file = "LICENSE" }
 keywords = ["nn", "jax"]
 authors = [
@@ -16,7 +16,11 @@ classifiers = [
 ]
 dependencies = [
 		"jax",
+		"optax",
     "numpy",
+		"ale-py",
+		"gymnasium", 
+		"kagglehub"
 ]
 
 [project.urls]

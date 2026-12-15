@@ -7,7 +7,6 @@ import jax
 import jax.numpy as jnp
 
 from lann.utils import dot_dict
-from helpers import known_bug
 
 
 def test_attribute_and_item_access_are_equivalent():
@@ -48,7 +47,6 @@ def test_through_jit():
     assert float(out) == 12.0
 
 
-@known_bug("BUG-18", "missing attribute raises KeyError, so hasattr/getattr(default) break")
 def test_missing_attribute_raises_attribute_error():
     """Python's attribute protocol expects AttributeError, so hasattr returns
     False and getattr(obj, name, default) returns the default."""

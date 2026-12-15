@@ -57,7 +57,6 @@ class TestMaxPool:
         accepts it case-insensitively."""
         assert max_pool(_grid(), (2, 2), (2, 2), padding="Valid").shape == (1, 2, 2, 1)
 
-    @known_bug("BUG-03", "max_pool(strides=None) raises TypeError although the signature allows None")
     def test_strides_none_is_supported(self):
         """The signature says ``strides: Sequence[int] | None = None``, so
         calling without strides must work instead of crashing on tuple(None)."""

@@ -40,6 +40,8 @@ Arguments:
 """
 class ReplayBuffer:
     def __init__(self, capacity, frame_shape, stack_size=4, frame_dtype=np.uint8, seed=0):
+        if capacity <= stack_size:
+            raise ValueError(f'capacity must be bigger than stack_size: {capacity}<={stack_size}')
         self.capacity = capacity
         self.stack_size = stack_size
 

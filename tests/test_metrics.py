@@ -34,7 +34,6 @@ def scores(metric):
 
 class TestMetricBase:
     def test_base_class_cannot_be_used_directly(self):
-        """Metric.__init__ calls reset(), which is abstract."""
         with pytest.raises(NotImplementedError):
             Metric()
 
@@ -95,7 +94,7 @@ class TestAccuracy:
         stacked = jax.tree.map(lambda *xs: jnp.stack(xs), a, b)
         assert scores(stacked.reduce())["accuracy"] == 0.5
 
-    @known_bug("BUG-07", "binary logits (n,1) with labels (n,) broadcast to (n,n) and give a wrong accuracy")
+    # @known_bug("BUG-07", "binary logits (n,1) with labels (n,) broadcast to (n,n) and give a wrong accuracy")
     def test_binary_with_flat_labels_is_correct_or_rejected(self):
         """Predictions [1, 1] vs labels [1, 0] are 50% accurate. With flat
         labels the comparison silently broadcasts (n,1) == (n,) to an (n,n)
@@ -134,7 +133,7 @@ class TestPrecisionRecallFMeasureBinary:
         m = jax.jit(lambda m, l, y: m.update(l, y))(PrecisionRecallFMeasure(), self.LOGITS, self.Y)
         assert scores(m)["recall"] == pytest.approx(2 / 3)
 
-    @known_bug("BUG-04", "binary/macro PRF overwrite counts on every update instead of accumulating")
+    # @known_bug("BUG-04", "binary/macro PRF overwrite counts on every update instead of accumulating")
     def test_accumulates_across_updates(self):
         """Splitting the data into two batches must give the same result as one
         batch. SupervisedTrainer calls update once per mini-batch."""
@@ -143,7 +142,7 @@ class TestPrecisionRecallFMeasureBinary:
         m = m.update(self.LOGITS[3:], self.Y[3:])
         assert (float(m.true_positives), float(m.false_positives), float(m.false_negatives)) == (2, 1, 1)
 
-    @known_bug("BUG-06", "F-beta uses beta instead of beta**2 in the denominator")
+    # @known_bug("BUG-06", "F-beta uses beta instead of beta**2 in the denominator")
     def test_f_beta(self):
         """F_beta = (1 + b^2) P R / (b^2 P + R). With P = 1/2, R = 1/3 and b = 2:
         5 * (1/6) / (2 + 1/3) = 0.35714..."""
@@ -191,7 +190,7 @@ class TestPrecisionRecallFMeasureMulticlass:
         np.testing.assert_array_equal(m.true_positives, [1, 1, 1])
         np.testing.assert_array_equal(m.false_positives, [0, 1, 0])
 
-    @known_bug("BUG-05", "macro false negatives count wrong predictions not of class c instead of (y==c & pred!=c)")
+    # @known_bug("BUG-05", "macro false negatives count wrong predictions not of class c instead of (y==c & pred!=c)")
     def test_macro_false_negatives_and_scores(self):
         """FN_c must count samples whose true label is c but were predicted as
         something else: [0, 0, 1]. Then macro P = (1 + 1/2 + 1)/3 and macro
@@ -227,7 +226,7 @@ class TestMetricsCollection:
         m = jax.jit(lambda m, l, y: m.update(l, y))(Metrics([Accuracy()]), onehot_logits([0, 1], 2), jnp.array([0, 0]))
         assert scores(m)["accuracy"] == 0.5
 
-    @known_bug("BUG-08", "Metrics does not implement merge()/reduce()", raises=NotImplementedError)
+    # @known_bug("BUG-08", "Metrics does not implement merge()/reduce()", raises=NotImplementedError)
     def test_merge(self):
         """A collection should merge member-wise like its members do."""
         a = Metrics([Accuracy()]).update(onehot_logits([0], 2), jnp.array([0]))

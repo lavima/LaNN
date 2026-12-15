@@ -47,7 +47,6 @@ def test_every_module_parses():
             ast.parse(path.read_text(), filename=str(path))
 
 
-@known_bug("BUG-20", r"initializers.py docstring contains invalid escape sequences ('\m')")
 def test_no_syntax_warnings():
     """Compiling the sources must not emit SyntaxWarning. Invalid escape
     sequences such as '\\m' in a non-raw docstring warn in Python 3.12+ and
@@ -63,7 +62,6 @@ def test_core_dependencies_declared():
     assert {"jax", "numpy"} <= declared_dependencies()
 
 
-@known_bug("BUG-19a", "optax, gymnasium, ale-py and kagglehub are imported but not declared as dependencies")
 def test_all_imported_packages_declared():
     """Every third-party package imported by lann must be installable through
     pyproject's dependencies (optional extras would also be acceptable)."""
@@ -74,7 +72,6 @@ def test_all_imported_packages_declared():
     assert not missing, f"undeclared dependencies: {sorted(missing)}"
 
 
-@known_bug("BUG-19b", "requires-python >=3.8 but the code uses 3.10/3.12-only syntax")
 def test_requires_python_matches_syntax():
     """trainer.py nests the same quote type inside an f-string (PEP 701,
     Python 3.12), and several modules evaluate `X | None` annotations at

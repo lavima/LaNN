@@ -47,23 +47,23 @@ def scaled_variance(
     For unit distribution (mean 0 and std 1), :math:'\Alpha=a' and :math:'\Beta=b'.
     """
 
-    def _compute_fans(shape):
-        """
-        Compute fan_in and fan_out for weights. The default values for the axis 
-        indices work for linear combination and convolutional kernel weights under
-        the assumption that the kernel ordering is HWIO. 
+    def _compute_sizes(shape):
+        r"""
+        Compute effective input and output sizes for a linear of convolutional layer. 
+        The default values for the axis indices assume that the kernel ordering is HWIO. 
 
         The product of the sizes of all axes not included in neither in_axis, out_axis 
-        nor batch_axis are multiplied with both the input and output size. For linear 
+        nor batch_axis are assumed to be the "perceptive field" of the convolutional layer, 
+        and their sizes are multiplied with both the input and output size. For linear 
         combination weights this yields.
 
-        $$\mbox{fan_in} = \mbox{num_in}$$
-        $$\mbox{fan_out} = \mbox{num_out}$$
+        :math:'\mbox{fan_in} = \mbox{num_in}'
+        :math:'\mbox{fan_out} = \mbox{num_out}'
 
         For a convolutional kernel it yields
 
-        $$\mbox{fan_in} = \mbox{num_in} * \mbox{kernel_height} * \mbox{kernel_width}$$
-        $$\mbox{fan_out} = \mbox{num_out} * \mbox{kernel_height} * \mbox{kernel_width}$$
+        :math:'\mbox{fan_in} = \mbox{num_in} * \mbox{kernel_height} * \mbox{kernel_width}'
+        :math:'\mbox{fan_out} = \mbox{num_out} * \mbox{kernel_height} * \mbox{kernel_width}'
         """
         if isinstance(in_axis, int):
             num_in = shape[in_axis]
@@ -86,7 +86,7 @@ def scaled_variance(
         return fan_in, fan_out
 
     def init(random_key:jax.Array, shape:Shape, dtype:Any|None=None) -> jax.Array:
-        fan_in, fan_out = _compute_fans(shape)
+        fan_in, fan_out = _compute_sizes(shape)
         if type=='glorot':
             scale = 2.0/(fan_in+fan_out)
         elif type=='he':
@@ -105,7 +105,7 @@ def scaled_variance(
             return jr.truncated_normal(random_key, -2, 2, shape, dtype=dtype) * (jnp.sqrt(scale) / jnp.array(0.87962566103423978, dtype=dtype))
         elif distribution == 'uniform':
             limit = jnp.sqrt(3 * scale)
-            return jr.uniform(random_key, shape, dtype=dtype, minval=-L, maxval=L) 
+            return jr.uniform(random_key, shape, dtype=dtype, minval=-limit, maxval=limit) 
         else:
             raise ValueError(f'Unknown distribution {distribution}')
 
@@ -116,12 +116,24 @@ def glorot_normal(
         out_axis: Sequence[int]|int = -1, 
         batch_axis: Sequence[int]|int = (),
         truncate: bool = False):
+    r"""Scale the variance as a compromise between preserving the variance of both the forwards 
+    and backwards pass. 
+
+    ... math::
+        \mathcal{N}(0, 2 / n_{i}+n{o})
+    """
     return scaled_variance(type='glorot', distribution='normal' if not truncate else 'truncated_normal', in_axis=in_axis, out_axis=out_axis, batch_axis=batch_axis)
 
 def glorot_uniform(
         in_axis: Sequence[int]|int = -2, 
         out_axis: Sequence[int]|int = -1, 
         batch_axis: Sequence[int]|int = ()):
+    r"""Scale the variance as a compromise between preserving the variance of both the forwards 
+    and backwards pass. 
+
+    ... math::
+        \mathcal{U}(\sqrt{6 / n_{i}+n{o}})
+    """
     return scaled_variance(type='glorot', distribution='uniform', in_axis=in_axis, out_axis=out_axis, batch_axis=batch_axis)
 
 def he_normal(
@@ -129,10 +141,20 @@ def he_normal(
         out_axis: Sequence[int]|int = -1, 
         batch_axis: Sequence[int]|int = (),
         truncate: bool = False):
+    r"""Scale the variance to preserve the variance of the forwards pass. 
+
+    ... math::
+        \mathcal{N}(2 / n_{i})
+    """
     return scaled_variance(type='he', distribution='normal' if not truncate else 'truncated_normal', in_axis=in_axis, out_axis=out_axis, batch_axis=batch_axis)
 
 def he_uniform(
         in_axis: Sequence[int]|int = -2, 
         out_axis: Sequence[int]|int = -1, 
         batch_axis: Sequence[int]|int = ()):
+    r"""Scale the variance to preserve the variance of the forwards pass. 
+
+    ... math::
+        \mathcal{U}(\sqrt{6 / n_{i}})
+    """
     return scaled_variance(type='he', distribution='uniform', in_axis=in_axis, out_axis=out_axis, batch_axis=batch_axis)

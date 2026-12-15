@@ -75,7 +75,7 @@ class TestReplayBufferBasics:
 
     def test_default_frame_dtype_is_uint8(self):
         """By default frames are stored as uint8 (raw Atari pixels)."""
-        assert ReplayBuffer(4, SHAPE).frames.dtype == np.uint8
+        assert ReplayBuffer(5, SHAPE).frames.dtype == np.uint8
 
     def test_sample_empty_raises(self):
         """Sampling with no transitions raises ValueError, even after an
@@ -191,8 +191,6 @@ class TestReplayBufferWraparound:
         assert ids(b.state)[:, -1].min() >= 40 - 12
         check_sample_invariants(b, {0: 40})
 
-    @known_bug("BUG-14", "capacity <= stack_size is not rejected and sample() then loops forever",
-               raises=TimeoutError)
     def test_tiny_capacity_rejected_or_sample_terminates(self):
         """With capacity == stack_size, every stored transition overlaps the
         write head once the buffer is full, so no index is valid and

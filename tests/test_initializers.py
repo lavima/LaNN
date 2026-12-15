@@ -90,7 +90,6 @@ class TestNormalVariance:
         assert float(jnp.max(jnp.abs(w))) <= bound + 1e-6
         assert _var(w) == pytest.approx(2 / fan_in, rel=0.05)
 
-    @known_bug("BUG-01", "glorot_normal(truncate=True) passes misspelled 'trancated_normal'")
     def test_glorot_truncated_normal(self):
         """glorot_normal(truncate=True) must produce truncated-normal weights
         with Var = 2/(fan_in+fan_out) instead of raising ValueError."""
@@ -105,7 +104,6 @@ class TestUniform:
         w = factory()(KEY, (300, 200))
         assert float(jnp.max(w)) <= np.sqrt(3 * var) + 1e-6
 
-    @known_bug("BUG-02", "uniform initializers sample U(0, L) instead of U(-L, L)")
     @pytest.mark.parametrize("factory,var", [(init.glorot_uniform, 2 / 500), (init.he_uniform, 2 / 300)])
     def test_zero_mean_symmetric_and_correct_variance(self, factory, var):
         """Variance-scaling uniform must be U(-L, L): mean 0, negative values

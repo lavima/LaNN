@@ -3,7 +3,7 @@
 Covered:
 * ``CallbackState`` / ``TrainState`` value objects
 * the callback dispatch in ``Trainer`` (order of hooks, early stopping)
-* ``SupervisedTrainer`` (learning, batching, step counting, metrics,
+* ``SupervisedTrainer`` (learning, batching, metrics,
   determinism, immutability of the input model)
 * ``PrintEpochCallback`` output
 * ``DQNTrainer`` argument validation and its training loop. The loop runs
@@ -26,38 +26,36 @@ from lann.metrics import Accuracy
 from lann.modules import Flatten, Linear, Sequential
 from lann.trainer import (Callback, CallbackState, DQNTrainer, PrintEpochCallback, SupervisedTrainer, Trainer,
                           TrainState)
-from helpers import known_bug, mse
+from helpers import mse
 
 
 # --------------------------------------------------------------------------- helpers
 class Recorder(Callback):
-    """Records every hook invocation together with a few state values."""
+    """Records every hook invocation together with a few state values. A hook
+    named in ``stop_on`` returns True, which asks the trainer to stop."""
 
     def __init__(self, stop_on=None):
         self.events = []
+        self.epochs = []
         self.losses = []
         self.metrics = []
-        self.steps = []
         self.stop_on = stop_on
 
-    def _rec(self, name, cs, ts):
+    def _rec(self, name):
         self.events.append(name)
-        if self.stop_on == name:
-            cs.stop_training = True
+        return self.stop_on == name
 
-    def on_train_begin(self, cs, ts): self._rec("train_begin", cs, ts)
-    def on_train_end(self, cs, ts): self._rec("train_end", cs, ts)
-    def on_epoch_begin(self, cs, ts): self._rec("epoch_begin", cs, ts)
-    def on_step_begin(self, cs, ts): self._rec("step_begin", cs, ts)
-
-    def on_step_end(self, cs, ts):
-        self.steps.append(int(ts.step))
-        self._rec("step_end", cs, ts)
+    def on_train_begin(self, cs, ts): return self._rec("train_begin")
+    def on_train_end(self, cs, ts): return self._rec("train_end")
+    def on_epoch_begin(self, cs, ts): return self._rec("epoch_begin")
+    def on_step_begin(self, cs, ts): return self._rec("step_begin")
+    def on_step_end(self, cs, ts): return self._rec("step_end")
 
     def on_epoch_end(self, cs, ts):
+        self.epochs.append(cs.epoch)
         self.losses.append(cs.loss)
         self.metrics.append(cs.metric)
-        self._rec("epoch_end", cs, ts)
+        return self._rec("epoch_end")
 
 
 def separable_data(n=64):
@@ -70,37 +68,25 @@ def separable_data(n=64):
 # --------------------------------------------------------------------------- value objects
 class TestCallbackState:
     def test_defaults(self):
-        """A fresh CallbackState starts at epoch 0, not stopping, with no metric."""
+        """A fresh CallbackState starts at epoch 0, with no metric."""
         cs = CallbackState()
-        assert (cs.epoch, cs.stop_training, cs.loss, cs.metric) == (0, False, 0.0, None)
+        assert (cs.epoch, cs.loss, cs.metric) == (0, 0.0, None)
 
 
 class TestTrainState:
     def _state(self):
-        return TrainState(jnp.int32(5), Linear(num_in=1, num_out=1), {"opt": jnp.ones(1)})
-
-    def test_next_step_increments_and_is_non_mutating(self):
-        """next_step returns a new state with step + 1."""
-        s = self._state()
-        n = s.next_step()
-        assert int(n.step) == 6 and int(s.step) == 5
-        assert n.model is s.model
-
-    def test_reset_step(self):
-        """reset_step sets step to 0 and keeps the model and optimizer state."""
-        r = self._state().reset_step()
-        assert int(r.step) == 0 and r.optimizer_state["opt"] is not None
+        return TrainState(Linear(num_in=1, num_out=1), {"opt": jnp.ones(1)})
 
     def test_update_replaces_model_and_optimizer(self):
-        """update swaps model and optimizer state and keeps the step."""
+        """update returns a TrainState with the new model and optimizer state."""
         s = self._state()
         m = Linear(num_in=1, num_out=1, random_key=jr.key(9))
         u = s.update(m, "new")
-        assert u.model is m and u.optimizer_state == "new" and int(u.step) == 5
+        assert u.model is m and u.optimizer_state == "new"
 
     def test_is_pytree(self):
-        """TrainState is a pytree: step + model leaves + optimizer leaves."""
-        assert len(jax.tree.leaves(self._state())) == 1 + 2 + 1
+        """TrainState is a pytree: model leaves + optimizer leaves."""
+        assert len(jax.tree.leaves(self._state())) == 2 + 1
 
 
 class TestTrainerBase:
@@ -114,6 +100,11 @@ class TestTrainerBase:
     def test_no_callbacks_defaults_to_empty_list(self):
         """callbacks=None is allowed."""
         assert Trainer()._callbacks == []
+
+    def test_rejects_non_callback(self):
+        """Callbacks must be Callback instances; plain functions are refused."""
+        with pytest.raises(ValueError, match="instances of Callback"):
+            Trainer(callbacks=[lambda *a: None])
 
 
 # --------------------------------------------------------------------------- SupervisedTrainer
@@ -138,16 +129,6 @@ class TestSupervisedTrainer:
             Linear(num_in=3, num_out=1), x, y, num_epochs=2, batch_size=16)
         epoch = ["epoch_begin"] + ["step_begin", "step_end"] * 4 + ["epoch_end"]
         assert rec.events == ["train_begin"] + epoch * 2 + ["train_end"]
-
-    def test_step_counter_resets_each_epoch(self, linear_regression_data):
-        """step counts batches within an epoch (1..n) and is not reset after the
-        final epoch."""
-        x, y, _ = linear_regression_data
-        rec = Recorder()
-        state = SupervisedTrainer(optax.sgd(0.01), mse, callbacks=[rec]).train(
-            Linear(num_in=3, num_out=1), x, y, num_epochs=3, batch_size=16)
-        assert rec.steps == [1, 2, 3, 4] * 3
-        assert int(state.step) == 4
 
     def test_incomplete_last_batch_is_dropped(self):
         """25 samples with batch_size 10 gives 2 steps per epoch."""
@@ -186,16 +167,17 @@ class TestSupervisedTrainer:
         assert rec.metrics == [None]
 
     def test_stop_from_step_end(self, linear_regression_data):
-        """Setting stop_training in on_step_end ends training after that step.
-        epoch_end and train_end still run."""
+        """Returning True from on_step_end ends the current epoch after that
+        step. epoch_end still runs and training continues with the next epoch."""
         x, y, _ = linear_regression_data
         rec = Recorder(stop_on="step_end")
         SupervisedTrainer(optax.sgd(0.01), mse, callbacks=[rec]).train(
             Linear(num_in=3, num_out=1), x, y, num_epochs=5, batch_size=16)
-        assert rec.events == ["train_begin", "epoch_begin", "step_begin", "step_end", "epoch_end", "train_end"]
+        epoch = ["epoch_begin", "step_begin", "step_end", "epoch_end"]
+        assert rec.events == ["train_begin"] + epoch * 5 + ["train_end"]
 
     def test_stop_from_epoch_end(self, linear_regression_data):
-        """Setting stop_training in on_epoch_end ends training after that epoch."""
+        """Returning True from on_epoch_end ends training after that epoch."""
         x, y, _ = linear_regression_data
         rec = Recorder(stop_on="epoch_end")
         SupervisedTrainer(optax.sgd(0.01), mse, callbacks=[rec]).train(
@@ -238,7 +220,6 @@ class TestSupervisedTrainer:
             Linear(num_in=3, num_out=1), np.asarray(x), np.asarray(y), num_epochs=1, batch_size=16)
         assert isinstance(state, TrainState)
 
-    @known_bug("BUG-21", "the metric is not reset before the first epoch; stale counts leak into epoch 0")
     def test_metric_reset_before_first_epoch(self):
         """A metric instance that already holds counts (here because it was
         used by a SupervisedEvaluator, which updates it in place) must not
@@ -254,7 +235,6 @@ class TestSupervisedTrainer:
             model, jnp.ones((10, 1)), jnp.zeros((10, 1)), num_epochs=1, batch_size=10)
         assert rec.metrics[0]["accuracy"] == 0.0
 
-    @known_bug("BUG-10", "dataset smaller than batch_size: zero steps, loss = 0/0 = NaN reported silently")
     def test_dataset_smaller_than_batch(self):
         """With fewer samples than batch_size no step runs, and the average loss
         is computed as 0/0. Expected: a clear ValueError or a finite loss."""
@@ -275,17 +255,16 @@ class TestPrintEpochCallback:
         assert capsys.readouterr().out == "epoch 3:\r"
 
     def test_epoch_end_output(self, capsys):
-        """on_epoch_end prints epoch, step, loss and every metric."""
+        """on_epoch_end prints epoch, loss and every metric."""
         cs = CallbackState(epoch=1, loss=0.5, metric={"accuracy": 0.9})
-        ts = TrainState(jnp.int32(4), None, None)
+        ts = TrainState(None, None)
         PrintEpochCallback().on_epoch_end(cs, ts)
-        assert capsys.readouterr().out == "epoch 1 step 4: loss: 0.5 accuracy: 0.9\n"
+        assert capsys.readouterr().out == "epoch 1: loss: 0.5 accuracy: 0.9\n"
 
-    @known_bug("BUG-09", "PrintEpochCallback crashes when the trainer has no metric", raises=AttributeError)
     def test_epoch_end_without_metric(self, capsys):
         """SupervisedTrainer allows metric=None, which gives metric=None in the
         callback state; printing must still work."""
-        PrintEpochCallback().on_epoch_end(CallbackState(epoch=0, loss=1.0), TrainState(jnp.int32(1), None, None))
+        PrintEpochCallback().on_epoch_end(CallbackState(epoch=0, loss=1.0), TrainState(None, None))
         assert "loss: 1.0" in capsys.readouterr().out
 
 
@@ -371,23 +350,21 @@ class TestDQNTrainerConstruction:
 
 class TestDQNTrainerTraining:
     def test_epoch_callback_receives_progress(self):
-        """Function callbacks are called once per epoch (=episode) with
-        (model, epoch, loss, total_reward, total_steps). Rewards are clipped
-        to [-1, 1], so five steps with reward 5 give a total reward of 5."""
-        calls = []
-        env = FakeAtariEnv(episode_length=5, reward=5.0)
-        make_dqn(env, callbacks=[lambda *a: calls.append(a)]).train(num_epochs=3, batch_size=2)
-        assert [c[1] for c in calls] == [0, 1, 2]
-        assert [float(c[3]) for c in calls] == [5.0, 5.0, 5.0]
-        assert [c[4] for c in calls] == [5, 10, 15]
-        assert all(math.isfinite(float(c[2])) for c in calls)
+        """on_epoch_end runs once per epoch (=episode) with the epoch index, a
+        finite loss and the episode reward in metric. Rewards are clipped to
+        [-1, 1], so five steps with reward 5 give a total reward of 5."""
+        rec = Recorder()
+        make_dqn(FakeAtariEnv(episode_length=5, reward=5.0), callbacks=[rec]).train(num_epochs=3, batch_size=2)
+        assert rec.epochs == [0, 1, 2]
+        assert [float(m["reward"]) for m in rec.metrics] == [5.0, 5.0, 5.0]
+        assert rec.events.count("step_end") == 15
+        assert all(math.isfinite(loss) for loss in rec.losses)
 
     def test_negative_rewards_clipped(self):
         """A reward of -10 per step is clipped to -1."""
-        calls = []
-        make_dqn(FakeAtariEnv(episode_length=4, reward=-10.0),
-                 callbacks=[lambda *a: calls.append(a)]).train(num_epochs=1, batch_size=2)
-        assert float(calls[0][3]) == -4.0
+        rec = Recorder()
+        make_dqn(FakeAtariEnv(episode_length=4, reward=-10.0), callbacks=[rec]).train(num_epochs=1, batch_size=2)
+        assert float(rec.metrics[0]["reward"]) == -4.0
 
     def test_model_parameters_are_updated(self):
         """After training, trainer.model has different weights."""
@@ -418,24 +395,12 @@ class TestDQNTrainerTraining:
     def test_life_loss_does_not_end_episode(self):
         """Losing a life marks the transition as done (for the target) but the
         episode continues until the environment terminates."""
-        calls = []
-        env = FakeAtariEnv(episode_length=6, life_loss_at=2)
-        make_dqn(env, callbacks=[lambda *a: calls.append(a)]).train(num_epochs=1, batch_size=2)
-        assert calls[0][4] == 6
+        rec = Recorder()
+        make_dqn(FakeAtariEnv(episode_length=6, life_loss_at=2), callbacks=[rec]).train(num_epochs=1, batch_size=2)
+        assert rec.events.count("step_end") == 6
 
-    @known_bug("BUG-11", "`continue` skips the termination check while the replay buffer is warming up",
-               raises=RuntimeError)
     def test_short_episodes_during_warmup(self):
         """If an episode ends before the buffer holds batch_size transitions,
         the trainer must still reset the environment instead of stepping a
         finished episode."""
         make_dqn(FakeAtariEnv(episode_length=3)).train(num_epochs=3, batch_size=8)
-
-    @known_bug("BUG-12", "DQNTrainer calls callbacks as plain functions, not via the Callback interface",
-               raises=TypeError)
-    def test_supports_callback_objects(self):
-        """DQNTrainer inherits from Trainer, whose callbacks are Callback
-        objects. Such objects must be usable (e.g. on_epoch_end per episode)."""
-        rec = Recorder()
-        make_dqn(FakeAtariEnv(episode_length=4), callbacks=[rec]).train(num_epochs=2, batch_size=2)
-        assert rec.events.count("epoch_end") == 2

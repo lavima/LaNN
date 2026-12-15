@@ -43,8 +43,17 @@ class HoldoutValidator(Validator[HoldoutResult]):
             random_key: jax.Array=jr.key(0),
             **trainer_kwargs):
              
-        if test_indices is not None and val_indices is not None:
+        if test_indices is not None and val_indices is not None and train_indices is not None:
             pass
+        elif train_indices is not None and val_indices is not None and test_indices is None:
+            all_indices = jnp.arange(x.shape[0])
+            test_indices = all_indices[~jnp.isin(all_indices, jnp.concat((train_indices, val_indices), axis=0))]
+        elif train_indices is not None and val_indices is None and test_indices is not None:
+            all_indices = jnp.arange(x.shape[0])
+            val_indices = all_indices[~jnp.isin(all_indices, jnp.concat((train_indices, test_indices), axis=0))]
+        elif train_indices is None and val_indices is not None and test_indices is not None:
+            all_indices = jnp.arange(x.shape[0])
+            train_indices = all_indices[~jnp.isin(all_indices, jnp.concat((val_indices, test_indices), axis=0))]
         elif val_fraction is not None and test_fraction is not None:
             if not (0.0 < val_fraction < 1.0):
                 raise ValueError('The val fraction must be in the range (0, 1)')

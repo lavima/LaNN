@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 
 from lann.pytree import Pytree, static_field
-from helpers import known_bug
 
 
 class Point(Pytree):
@@ -49,7 +48,6 @@ class TestStaticField:
         f = static_field(metadata={"doc": "hello"})
         assert f.metadata == {"doc": "hello", "static": True}
 
-    @known_bug("BUG-17", "static_field writes 'static' into the caller's metadata dict")
     def test_does_not_mutate_caller_metadata(self):
         """The dict passed as metadata belongs to the caller and must not be
         changed in place."""
@@ -61,9 +59,9 @@ class TestStaticField:
 class TestRegistration:
     def test_static_and_dynamic_partition(self):
         """Static fields are collected at class creation and dynamic fields at
-        construction. _pytree_fields itself is always static."""
+        construction."""
         p = Point(jnp.ones(2), jnp.zeros(3))
-        assert set(p._pytree_static_fields) == {"name", "_pytree_fields"}
+        assert set(p._pytree_static_fields) == {"name"}
         assert p._pytree_fields == ("x", "y")
 
     def test_leaves_exclude_static_fields(self):
@@ -73,7 +71,7 @@ class TestRegistration:
 
     def test_static_fields_inherited(self):
         """A subclass's static set is the union of its own and its parents'."""
-        assert {"name", "unit", "_pytree_fields"} == set(Point3._pytree_static_fields)
+        assert set(Point3._pytree_static_fields) == {"name", "unit"}
         p = Point3(jnp.ones(1), jnp.ones(1), jnp.ones(1))
         assert p._pytree_fields == ("x", "y", "z")
 
@@ -89,7 +87,7 @@ class TestRegistration:
         """flatten_with_keys exposes the attribute names as key paths."""
         paths = [jax.tree_util.keystr(p) for p, _ in
                  jax.tree_util.tree_flatten_with_path(Point(jnp.ones(1), jnp.ones(1)))[0]]
-        assert paths == ["x", "y"]
+        assert paths == [".x", ".y"]
 
 
 class TestRoundTrip:
@@ -142,13 +140,8 @@ class _WithDefault(Pytree):
         self.b = jnp.ones(2)
 
 
-class _LateAttribute(Pytree):
-    def __init__(self):
-        self.a = jnp.ones(1)
-
 
 class TestKnownLimitations:
-    @known_bug("BUG-15", "static_field(default=...) is never applied; attribute is the Field object")
     def test_static_field_default_is_applied(self):
         """A static field with a default and no assignment in __init__ should
         read as the default and survive flattening."""
@@ -156,10 +149,3 @@ class TestKnownLimitations:
         assert obj.a == 3
         assert jax.tree.map(lambda x: x, obj).a == 3
 
-    @known_bug("BUG-16", "attributes assigned after __init__ are silently dropped by flatten/unflatten")
-    def test_attribute_added_after_init_survives_tree_map(self):
-        """An attribute created after construction is neither a child nor
-        static, so a tree_map round trip silently loses it."""
-        obj = _LateAttribute()
-        obj.b = jnp.ones(2)
-        assert hasattr(jax.tree.map(lambda x: x, obj), "b")

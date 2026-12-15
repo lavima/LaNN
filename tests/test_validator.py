@@ -15,7 +15,7 @@ from lann.evaluator import Evaluator, SupervisedEvaluator
 from lann.modules import Linear
 from lann.trainer import SupervisedTrainer, TrainState
 from lann.validator import HoldoutResult, HoldoutValidator, Validator
-from helpers import known_bug, mse
+from helpers import mse
 
 N = 50
 
@@ -26,7 +26,7 @@ class RecordingTrainer:
 
     def train(self, model, x, y, **kwargs):
         self.calls.append((np.asarray(x), np.asarray(y), kwargs))
-        return TrainState(jnp.int32(0), model, None)
+        return TrainState(model, None)
 
 
 class RecordingEvaluator(Evaluator):
@@ -131,7 +131,6 @@ def test_result_type():
     assert isinstance(result.train_state, TrainState)
 
 
-@known_bug("BUG-13", "val/test indices without train_indices index x[None]; nothing is trained, no error")
 def test_missing_train_indices():
     """Passing val_indices and test_indices without train_indices must not
     train on x[None] (an extra axis, 0 batches). Expected: ValueError, or
