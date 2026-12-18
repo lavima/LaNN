@@ -34,7 +34,7 @@ class TrainState(Pytree):
     def update(self, model: Module, optimizer_state: Any):
         return TrainState(model, optimizer_state)
 
-class Callback:
+class TrainerCallback:
     def on_train_begin(self, callback_state, train_state): pass
     def on_train_end(self, callback_state, train_state): pass
     def on_epoch_begin(self, callback_state, train_state): pass
@@ -42,7 +42,7 @@ class Callback:
     def on_step_begin(self, callback_state, train_state): pass
     def on_step_end(self, callback_state, train_state): pass
 
-class PrintEpochCallback(Callback):
+class PrintEpochCallback(TrainerCallback):
     def on_epoch_begin(self, callback_state, train_state): 
         print(f'epoch {callback_state.epoch}:', flush=True, end='\r')
     def on_epoch_end(self, callback_state, train_state): 
@@ -54,11 +54,11 @@ class PrintEpochCallback(Callback):
 
 class Trainer:
 
-    def __init__(self, callbacks: list[Callback] | None = None):
+    def __init__(self, callbacks: list[TrainerCallback] | None = None):
         self._callbacks = callbacks or []
         for callback in self._callbacks:
-            if not isinstance(callback, Callback):
-                raise ValueError(f'callbacks must be instances of Callback: {type(callback)}')
+            if not isinstance(callback, TrainerCallback):
+                raise ValueError(f'callbacks must be instances of TrainerCallback: {type(callback)}')
 
     @staticmethod
     def _metric_to_python(metric:Metric | dict[str, float] | None) -> dict[str, float] | None:
@@ -106,28 +106,23 @@ class Trainer:
         return any(stop_requests)
 
 
-class SupervisedTrainer(Trainer):
+class SupervisedTrainer(Trainer, SupervisedEvaluator):
 
-    def __init__(self, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[Callback] = None):
+    def __init__(self, optimizer:GradientTransformation, loss: Callable, metric: Metric | None = None, callbacks: list[TrainerCallback] = None):
         super().__init__(callbacks)
         self.optimizer = optimizer
         self.loss = loss
         self.metric = metric
 
 
-    def train(self, model: Module, x, y, num_epochs=10, batch_size=10, random_key=jr.key(0)):
+    def train(self, model: Module, x, y, num_epochs=10, batch_size=10, validation_data=None, random_key=jr.key(0)):
 
-        def _batch_loss_and_eval(model, metric, x, y):
-            logits = model(x)
-            jax.debug.callback(_log_batch_loss_and_eval, x, y, logits)
-            loss_values = self.loss(logits, y)
-            if metric is not None:
-                metric = metric.update(logits, y)
+        def _batch_mean(model, metric, x, y):
             return jnp.mean(loss_values), metric
 
         @jit
         def _train_step(train_state, metric, x, y):
-            (loss_value, metric), gradients = value_and_grad(_batch_loss_and_eval, has_aux=True)(train_state.model, metric, x, y)
+            (loss_value, metric), gradients = value_and_grad(_batch_mean, has_aux=True)(train_state.model, metric, x, y)
 
             updates, optimizer_state = self.optimizer.update(gradients, train_state.optimizer_state, train_state.model)
             model = apply_updates(train_state.model, updates)
@@ -184,9 +179,9 @@ class SupervisedTrainer(Trainer):
         return train_state 
 
 
+class DQNTrainer(Trainer):
 """DQNTrainer is an LaNN implementation of the DQN reinforcement learning 
 algorithm."""
-class DQNTrainer(Trainer):
 
     def __init__(self, environment, model, loss, optimizer, frame_shape, replay_buffer_size=1000000, update='soft', update_rate=0.00005, reward_when_truncated=True, summary_writer=None, callbacks=None):
         super().__init__(callbacks)
@@ -303,9 +298,6 @@ class DQNTrainer(Trainer):
         self._on_train_end(train_state, average_loss, {'reward': total_reward})
 
         return train_state
-
-def _log_batch_loss_and_eval(x, y, logits):
-    logger.debug(f'x.shape: {x.shape} y.shape: {y.shape} logits.shape: {logits.shape}')
 
 def _log_epoch(epoch, loss, scores):
     if scores is not None:
